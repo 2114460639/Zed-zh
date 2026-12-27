@@ -622,6 +622,8 @@ pub struct AgentProfileContent {
     pub context_servers: IndexMap<Arc<str>, ContextServerPresetContent>,
     /// The default language model selected when using this profile.
     pub default_model: Option<LanguageModelSelection>,
+    /// Additional instructions appended to the system prompt when this profile is active.
+    pub instructions: Option<String>,
 }
 
 #[with_fallible_options]

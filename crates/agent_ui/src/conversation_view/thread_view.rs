@@ -5854,6 +5854,164 @@ impl ThreadView {
         )
     }
 
+    fn collect_subagent_tree(
+        parent: &acp_thread::AcpThread,
+        depth: usize,
+        out: &mut Vec<(usize, Entity<acp_thread::AcpThread>, SubagentCardState)>,
+        cx: &App,
+    ) {
+        for subagent in parent.subagents() {
+            let subagent_thread = subagent.read(cx);
+            let state = parent
+                .tool_call_for_subagent(subagent_thread.session_id())
+                .map(|tool_call| {
+                    SubagentCardState::for_subagent_tool_call(tool_call, Some(subagent_thread), cx)
+                })
+                .unwrap_or_else(|| SubagentCardState::from_acp_subagent(subagent_thread, None));
+            out.push((depth, subagent.clone(), state));
+            Self::collect_subagent_tree(subagent_thread, depth + 1, out, cx);
+        }
+    }
+
+    fn render_subagent_tree(&self, _window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.parent_session_id.is_some() {
+            return None;
+        }
+        let mut subagents = Vec::new();
+        Self::collect_subagent_tree(self.thread.read(cx), 0, &mut subagents, cx);
+        if subagents.is_empty() {
+            return None;
+        }
+
+        let total = subagents.len();
+        let running = subagents
+            .iter()
+            .filter(|(_, _, state)| state.status == SubagentStatus::Running)
+            .count();
+        let server_view = self.server_view.clone();
+
+        Some(
+            v_flex()
+                .w_full()
+                .px_2()
+                .py_1()
+                .gap_1()
+                .border_b_1()
+                .border_color(cx.theme().colors().border)
+                .bg(cx.theme().colors().panel_background)
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .child(
+                            Icon::new(IconName::Sparkle)
+                                .size(IconSize::Small)
+                                .color(Color::Muted),
+                        )
+                        .child(
+                            Label::new(format!("子智能体 {total}"))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                        .when(running > 0, |this| {
+                            this.child(
+                                Label::new(format!("· {running} 运行中"))
+                                    .size(LabelSize::Small)
+                                    .color(Color::Accent),
+                            )
+                        }),
+                )
+                .children(subagents.into_iter().enumerate().map(
+                    |(ix, (depth, subagent, state))| {
+                        let session_id = subagent.read(cx).session_id().clone();
+                        let title = state.title(subagent.read(cx).title());
+                        let model_name = server_view
+                            .upgrade()
+                            .and_then(|server_view| server_view.read(cx).thread_view(&session_id))
+                            .and_then(|view| view.read(cx).as_native_thread(cx))
+                            .and_then(|thread| {
+                                let thread = thread.read(cx);
+                                thread.model().map(|model| model.name().0)
+                            });
+                        let can_stop = state.can_stop;
+                        let server_view_for_open = server_view.clone();
+                        let session_id_for_open = session_id.clone();
+                        let subagent_for_stop = subagent.clone();
+
+                        h_flex()
+                            .id(format!("subagent-tree-row-{ix}"))
+                            .w_full()
+                            .pl(px((depth as f32) * 12.0))
+                            .pr_1()
+                            .py_0p5()
+                            .gap_1p5()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(cx.theme().colors().element_hover))
+                            .on_click(cx.listener(move |_this, _, window, cx| {
+                                if let Some(server_view) = server_view_for_open.upgrade() {
+                                    server_view.update(cx, |view, cx| {
+                                        view.navigate_to_thread(
+                                            session_id_for_open.clone(),
+                                            window,
+                                            cx,
+                                        )
+                                    });
+                                }
+                            }))
+                            .child(match state.status {
+                                SubagentStatus::Running => SpinnerLabel::new()
+                                    .size(LabelSize::Small)
+                                    .into_any_element(),
+                                SubagentStatus::Completed => Icon::new(IconName::Check)
+                                    .size(IconSize::Small)
+                                    .color(Color::Success)
+                                    .into_any_element(),
+                                SubagentStatus::Failed => Icon::new(IconName::Close)
+                                    .size(IconSize::Small)
+                                    .color(Color::Error)
+                                    .into_any_element(),
+                                SubagentStatus::Canceled
+                                | SubagentStatus::Idle
+                                | SubagentStatus::Unknown => Icon::new(IconName::Circle)
+                                    .size(IconSize::Small)
+                                    .color(Color::Muted)
+                                    .into_any_element(),
+                            })
+                            .child(
+                                Label::new(title.to_string())
+                                    .size(LabelSize::Small)
+                                    .flex_1()
+                                    .truncate(),
+                            )
+                            .when_some(model_name, |this, model_name| {
+                                this.child(
+                                    Label::new(format!("· {model_name}"))
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted)
+                                        .truncate(),
+                                )
+                            })
+                            .when(can_stop, |this| {
+                                this.child(
+                                    IconButton::new(
+                                        format!("stop-subagent-tree-{ix}"),
+                                        IconName::Stop,
+                                    )
+                                    .icon_size(IconSize::Small)
+                                    .icon_color(Color::Error)
+                                    .tooltip(Tooltip::text(t!(
+                                        "agent_ui.thread_view.stop_subagent"
+                                    )))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.cancel_thread(&subagent_for_stop, cx).detach();
+                                    })),
+                                )
+                            })
+                    },
+                )),
+        )
+    }
+
     pub(crate) fn render_message_editor(
         &mut self,
         window: &mut Window,
@@ -15052,6 +15210,7 @@ impl Render for ThreadView {
             }))
             .size_full()
             .children(self.render_subagent_titlebar(cx))
+            .children(self.render_subagent_tree(window, cx))
             .when_some(
                 self.thread_search_visible
                     .then(|| self.thread_search_bar.clone())

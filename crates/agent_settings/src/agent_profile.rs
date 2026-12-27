@@ -19,9 +19,13 @@ pub mod builtin_profiles {
     pub const WRITE: &str = "write";
     pub const ASK: &str = "ask";
     pub const MINIMAL: &str = "minimal";
+    pub const ORCHESTRATOR: &str = "orchestrator";
 
     pub fn is_builtin(profile_id: &AgentProfileId) -> bool {
-        profile_id.as_str() == WRITE || profile_id.as_str() == ASK || profile_id.as_str() == MINIMAL
+        profile_id.as_str() == WRITE
+            || profile_id.as_str() == ASK
+            || profile_id.as_str() == MINIMAL
+            || profile_id.as_str() == ORCHESTRATOR
     }
 }
 
@@ -70,6 +74,9 @@ impl AgentProfile {
         let default_model = base_profile
             .as_ref()
             .and_then(|profile| profile.default_model.clone());
+        let instructions = base_profile
+            .as_ref()
+            .and_then(|profile| profile.instructions.clone());
 
         let profile_settings = AgentProfileSettings {
             name: name.into(),
@@ -77,6 +84,7 @@ impl AgentProfile {
             enable_all_context_servers,
             context_servers,
             default_model,
+            instructions,
         };
 
         update_settings_file(fs, cx, {
@@ -109,6 +117,8 @@ pub struct AgentProfileSettings {
     pub context_servers: IndexMap<Arc<str>, ContextServerPreset>,
     /// Default language model to apply when this profile becomes active.
     pub default_model: Option<LanguageModelSelection>,
+    /// Additional instructions appended to the system prompt when this profile is active.
+    pub instructions: Option<String>,
 }
 
 impl AgentProfileSettings {
@@ -183,6 +193,7 @@ impl AgentProfileSettings {
                     })
                     .collect(),
                 default_model: self.default_model.clone(),
+                instructions: self.instructions.clone(),
             },
         );
 
@@ -198,6 +209,7 @@ impl From<AgentProfileContent> for AgentProfileSettings {
             enable_all_context_servers,
             context_servers,
             default_model,
+            instructions,
         } = content;
 
         Self {
@@ -209,6 +221,7 @@ impl From<AgentProfileContent> for AgentProfileSettings {
                 .map(|(server_id, preset)| (server_id, preset.into()))
                 .collect(),
             default_model,
+            instructions,
         }
     }
 }
@@ -240,6 +253,7 @@ mod tests {
             enable_all_context_servers,
             context_servers,
             default_model: None,
+            instructions: None,
         }
     }
 

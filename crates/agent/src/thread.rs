@@ -1544,7 +1544,7 @@ impl Thread {
         self.thinking_enabled = parent.thinking_enabled;
         self.thinking_effort = parent.thinking_effort.clone();
         self.summarization_model = parent.summarization_model.clone();
-        self.profile_id = parent.profile_id.clone();
+        self.profile_id = Self::subagent_profile_for(&parent.profile_id);
         self.profile_downgraded_for_restricted_workspace =
             parent.profile_downgraded_for_restricted_workspace;
     }
@@ -2421,6 +2421,16 @@ impl Thread {
         self.profile_downgraded_for_restricted_workspace
     }
 
+    /// The profile a subagent should run with. Orchestrator threads delegate
+    /// work to regular worker threads instead of spawning more orchestrators.
+    fn subagent_profile_for(parent_profile_id: &AgentProfileId) -> AgentProfileId {
+        if parent_profile_id.as_str() == builtin_profiles::ORCHESTRATOR {
+            AgentProfileId(builtin_profiles::WRITE.into())
+        } else {
+            parent_profile_id.clone()
+        }
+    }
+
     /// Computes the profile a thread should start with, given the user's chosen
     /// profile. In a restricted workspace, the built-in `write`/`ask` profiles
     /// are downgraded to `minimal` — but only when both the chosen profile and
@@ -2435,7 +2445,8 @@ impl Thread {
         cx: &App,
     ) -> (AgentProfileId, bool) {
         let is_write_or_ask = profile_id.as_str() == builtin_profiles::WRITE
-            || profile_id.as_str() == builtin_profiles::ASK;
+            || profile_id.as_str() == builtin_profiles::ASK
+            || profile_id.as_str() == builtin_profiles::ORCHESTRATOR;
         let minimal = AgentProfileId(builtin_profiles::MINIMAL.into());
         if is_write_or_ask
             && TrustedWorktrees::has_restricted_worktrees(&project.read(cx).worktree_store(), cx)
@@ -2464,9 +2475,12 @@ impl Thread {
             self.set_model(model, cx);
         }
 
+        let subagent_profile_id = Self::subagent_profile_for(&profile_id);
         for subagent in &self.running_subagents {
             subagent
-                .update(cx, |thread, cx| thread.set_profile(profile_id.clone(), cx))
+                .update(cx, |thread, cx| {
+                    thread.set_profile(subagent_profile_id.clone(), cx)
+                })
                 .ok();
         }
     }
@@ -4775,12 +4789,17 @@ impl Thread {
         log::trace!("Building request messages from {} thread messages", end_ix);
 
         let user_agents_md = UserAgentsMd::global(cx).and_then(|s| s.content().cloned());
+        let profile_instructions = AgentSettings::get_global(cx)
+            .profiles
+            .get(&self.profile_id)
+            .and_then(|profile| profile.instructions.clone());
         let system_prompt = SystemPromptTemplate {
             project: self.project_context.read(cx),
             available_tools,
             model_name: self.model().map(|m| m.name().0.to_string()),
             date: Local::now().format("%Y-%m-%d").to_string(),
             user_agents_md,
+            profile_instructions,
             sandboxing: crate::sandboxing::sandboxing_enabled_for_project(
                 self.project.read(cx),
                 cx,

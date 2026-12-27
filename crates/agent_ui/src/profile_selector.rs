@@ -984,6 +984,7 @@ mod tests {
                                         enable_all_context_servers: None,
                                         context_servers: Default::default(),
                                         default_model: None,
+                                        instructions: None,
                                     },
                                 )
                             })

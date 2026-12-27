@@ -313,6 +313,7 @@ impl PickerDelegate for ToolPickerDelegate {
                             })
                             .collect(),
                         default_model: default_profile.default_model.clone(),
+                        instructions: default_profile.instructions.clone(),
                     });
 
                 if let Some(server_id) = server_id {
