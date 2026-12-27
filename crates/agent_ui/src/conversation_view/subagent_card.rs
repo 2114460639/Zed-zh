@@ -107,7 +107,7 @@ pub(crate) fn acp_subagent_card(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SubagentStatus {
+pub enum SubagentStatus {
     Running,
     Completed,
     Failed,

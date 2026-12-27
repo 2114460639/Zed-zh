@@ -59,7 +59,8 @@ use theme::{ActiveTheme, CLIENT_SIDE_DECORATION_ROUNDING};
 use ui::{
     AgentThreadStatus, CommonAnimationExt, ContextMenu, ContextMenuEntry, Divider, GradientFade,
     HighlightedLabel, KeyBinding, PopoverMenu, PopoverMenuHandle, ProjectEmptyState, ScrollAxes,
-    Scrollbars, Tab, ThreadItem, ThreadItemWorktreeInfo, TintColor, Tooltip, WithScrollbar,
+    Scrollbars, SpinnerLabel, Tab, ThreadItem, ThreadItemWorktreeInfo, TintColor, Tooltip,
+    WithScrollbar,
     prelude::*, render_modifiers, right_click_menu,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -341,6 +342,16 @@ fn thread_metadata_would_render_sidebar_row(
 enum DraftKind {
     WithContent,
     Empty,
+}
+
+struct SidebarSubagentEntry {
+    depth: usize,
+    session_id: acp::SessionId,
+    subagent: Entity<acp_thread::AcpThread>,
+    title: SharedString,
+    status: agent_ui::SubagentStatus,
+    model_name: Option<SharedString>,
+    can_stop: bool,
 }
 
 #[derive(Clone)]
@@ -937,6 +948,9 @@ pub struct Sidebar {
     /// Tracks which sidebar entry is currently active (highlighted).
     active_entry: Option<ActiveEntry>,
     hovered_thread_index: Option<usize>,
+    /// Parent threads whose subagent tree is expanded in the sidebar.
+    subagent_tree_expanded: HashSet<ThreadId>,
+    _subagent_subscriptions: Vec<gpui::Subscription>,
     rename_target: Option<RenameTarget>,
     /// Threads in the database-backed regeneration path need their own loading
     /// state because they do not have a live `agent::Thread` to report it.
@@ -1126,6 +1140,8 @@ impl Sidebar {
             selection: None,
             active_entry: None,
             hovered_thread_index: None,
+            subagent_tree_expanded: HashSet::default(),
+            _subagent_subscriptions: Vec::new(),
             rename_target: None,
             regenerating_titles: HashMap::default(),
             suppress_next_rename_edit: false,
@@ -1250,6 +1266,7 @@ impl Sidebar {
 
         if let Some(agent_panel) = workspace.read(cx).panel::<AgentPanel>(cx) {
             self.subscribe_to_agent_panel(workspace, &agent_panel, window, cx);
+            self.subscribe_to_active_thread_subagents(&agent_panel, window, cx);
         }
     }
 
@@ -1357,6 +1374,7 @@ impl Sidebar {
                 | AgentPanelEvent::ActiveViewFocused
                 | AgentPanelEvent::EntryChanged => {
                     this.sync_active_entry_from_panel(agent_panel, cx);
+                    this.subscribe_to_active_thread_subagents(agent_panel, window, cx);
                     this.schedule_update_entries(false, cx);
                 }
                 AgentPanelEvent::TerminalCloseRequested { metadata } => {
@@ -1372,6 +1390,30 @@ impl Sidebar {
             },
         )
         .detach();
+    }
+
+    fn subscribe_to_active_thread_subagents(
+        &mut self,
+        agent_panel: &Entity<AgentPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self._subagent_subscriptions.clear();
+        let Some(root_thread) = agent_panel.read(cx).active_agent_thread(cx) else {
+            return;
+        };
+        let mut stack = vec![root_thread];
+        while let Some(thread) = stack.pop() {
+            let subagents: Vec<_> = thread.read(cx).subagents().cloned().collect();
+            stack.extend(subagents);
+            self._subagent_subscriptions.push(cx.subscribe_in(
+                &thread,
+                window,
+                |_this, _thread, _event: &acp_thread::AcpThreadEvent, _window, cx| {
+                    cx.notify();
+                },
+            ));
+        }
     }
 
     fn sync_active_entry_from_active_workspace(&mut self, cx: &App) {
@@ -6553,6 +6595,203 @@ impl Sidebar {
             .into_any_element()
     }
 
+    fn collect_subagent_entries(
+        parent: &acp_thread::AcpThread,
+        depth: usize,
+        conversation_view: &Entity<agent_ui::ConversationView>,
+        out: &mut Vec<SidebarSubagentEntry>,
+        cx: &App,
+    ) {
+        for subagent in parent.subagents() {
+            let subagent_thread = subagent.read(cx);
+            let session_id = subagent_thread.session_id().clone();
+            let title = subagent_thread
+                .title()
+                .unwrap_or_else(|| SharedString::from("子智能体"));
+            let (status, can_stop) = agent_ui::subagent_status(parent, subagent, cx);
+            let model_name = conversation_view
+                .read(cx)
+                .thread_view(&session_id)
+                .and_then(|view| view.read(cx).as_native_thread(cx))
+                .and_then(|thread| {
+                    let thread = thread.read(cx);
+                    thread.model().map(|model| model.name().0)
+                });
+            out.push(SidebarSubagentEntry {
+                depth,
+                session_id,
+                subagent: subagent.clone(),
+                title,
+                status,
+                model_name,
+                can_stop,
+            });
+            Self::collect_subagent_entries(
+                subagent_thread,
+                depth + 1,
+                conversation_view,
+                out,
+                cx,
+            );
+        }
+    }
+
+    fn render_subagent_rows(
+        &self,
+        thread_workspace: &ThreadEntryWorkspace,
+        metadata: &ThreadMetadata,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let ThreadEntryWorkspace::Open(workspace) = thread_workspace else {
+            return None;
+        };
+        let panel = workspace.read(cx).panel::<AgentPanel>(cx)?;
+        let conversation_view = panel.read(cx).active_conversation_view().cloned()?;
+        let root_thread = panel.read(cx).active_agent_thread(cx)?;
+        if metadata.session_id.as_ref() != Some(root_thread.read(cx).session_id()) {
+            return None;
+        }
+
+        let mut entries = Vec::new();
+        Self::collect_subagent_entries(
+            &root_thread.read(cx),
+            0,
+            &conversation_view,
+            &mut entries,
+            cx,
+        );
+        if entries.is_empty() {
+            return None;
+        }
+
+        let thread_id = metadata.thread_id;
+        let thread_key = thread_id.to_key_string();
+        let expanded = self.subagent_tree_expanded.contains(&thread_id);
+        let visible: Vec<_> = if expanded {
+            entries
+        } else {
+            entries.into_iter().rev().take(1).collect()
+        };
+
+        Some(
+            v_flex()
+                .w_full()
+                .children(visible.into_iter().enumerate().map(|(row_ix, entry)| {
+                    let is_toggle_row = row_ix == 0;
+                    let session_id = entry.session_id.clone();
+                    let conversation_view_for_click = conversation_view.clone();
+                    let subagent_for_stop = entry.subagent.clone();
+                    let can_stop = entry.can_stop;
+                    let title = entry.title.clone();
+                    let model_name = entry.model_name.clone();
+                    let depth = if expanded { entry.depth } else { 0 };
+                    let row_id = format!("sidebar-subagent-{thread_key}-{row_ix}");
+
+                    h_flex()
+                        .w_full()
+                        .pl(px(8. + (depth as f32) * 12.))
+                        .pr_2()
+                        .py_1()
+                        .gap_1p5()
+                        .items_center()
+                        .when(is_toggle_row, |this| {
+                            this.child(
+                                IconButton::new(
+                                    format!("toggle-subagents-{thread_key}"),
+                                    if expanded {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    },
+                                )
+                                .icon_size(IconSize::Small)
+                                .icon_color(Color::Muted)
+                                .tooltip(Tooltip::text(if expanded {
+                                    "折叠子智能体"
+                                } else {
+                                    "展开全部子智能体"
+                                }))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if this.subagent_tree_expanded.contains(&thread_id) {
+                                        this.subagent_tree_expanded.remove(&thread_id);
+                                    } else {
+                                        this.subagent_tree_expanded.insert(thread_id);
+                                    }
+                                    cx.notify();
+                                })),
+                            )
+                        })
+                        .when(!is_toggle_row, |this| this.child(div().w(px(16.))))
+                        .child(
+                            h_flex()
+                                .id(row_id)
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1p5()
+                                .items_center()
+                                .cursor_pointer()
+                                .rounded_sm()
+                                .hover(|s| s.bg(cx.theme().colors().ghost_element_hover))
+                                .on_click(cx.listener(move |_this, _, window, cx| {
+                                    conversation_view_for_click.update(cx, |cv, cx| {
+                                        cv.navigate_to_thread(session_id.clone(), window, cx);
+                                    });
+                                }))
+                                .child(match entry.status {
+                                    agent_ui::SubagentStatus::Running => SpinnerLabel::new()
+                                        .size(LabelSize::Small)
+                                        .into_any_element(),
+                                    agent_ui::SubagentStatus::Completed => Icon::new(IconName::Check)
+                                        .size(IconSize::Small)
+                                        .color(Color::Success)
+                                        .into_any_element(),
+                                    agent_ui::SubagentStatus::Failed => Icon::new(IconName::Close)
+                                        .size(IconSize::Small)
+                                        .color(Color::Error)
+                                        .into_any_element(),
+                                    agent_ui::SubagentStatus::Canceled
+                                    | agent_ui::SubagentStatus::Idle
+                                    | agent_ui::SubagentStatus::Unknown => Icon::new(IconName::Circle)
+                                        .size(IconSize::Small)
+                                        .color(Color::Muted)
+                                        .into_any_element(),
+                                })
+                                .child(
+                                    Label::new(title)
+                                        .size(LabelSize::Small)
+                                        .flex_1()
+                                        .truncate(),
+                                )
+                                .when_some(model_name, |this, model_name| {
+                                    this.child(
+                                        Label::new(model_name)
+                                            .size(LabelSize::Small)
+                                            .color(Color::Muted)
+                                            .truncate(),
+                                    )
+                                }),
+                        )
+                        .when(can_stop, |this| {
+                            this.child(
+                                IconButton::new(
+                                    format!("stop-sidebar-subagent-{thread_key}-{row_ix}"),
+                                    IconName::Stop,
+                                )
+                                .icon_size(IconSize::Small)
+                                .icon_color(Color::Error)
+                                .tooltip(Tooltip::text("停止子智能体"))
+                                .on_click(cx.listener(move |_this, _, _, cx| {
+                                    subagent_for_stop
+                                        .update(cx, |thread, cx| thread.cancel(cx))
+                                        .detach();
+                                })),
+                            )
+                        })
+                }))
+                .into_any_element(),
+        )
+    }
+
     fn render_thread(
         &self,
         ix: usize,
@@ -6566,6 +6805,11 @@ impl Sidebar {
         let title: SharedString = thread.metadata.display_title();
         let metadata = thread.metadata.clone();
         let thread_workspace = thread.workspace.clone();
+        let subagent_rows = if is_active {
+            self.render_subagent_rows(&thread.workspace, &thread.metadata, cx)
+        } else {
+            None
+        };
 
         let is_hovered = self.hovered_thread_index == Some(ix);
         let is_selected = is_active;
@@ -6799,7 +7043,7 @@ impl Sidebar {
         let can_open_as_markdown = thread.is_live || is_zed_thread;
         let folder_paths = thread.metadata.folder_paths().clone();
 
-        right_click_menu(context_menu_id)
+        let thread_row = right_click_menu(context_menu_id)
             .trigger(move |_, _, _| thread_item)
             .menu({
                 let thread_id = thread.metadata.thread_id;
@@ -6905,7 +7149,16 @@ impl Sidebar {
                     })
                 }
             })
-            .into_any_element()
+            .into_any_element();
+
+        match subagent_rows {
+            Some(rows) => v_flex()
+                .w_full()
+                .child(thread_row)
+                .child(rows)
+                .into_any_element(),
+            None => thread_row,
+        }
     }
 
     fn render_terminal(

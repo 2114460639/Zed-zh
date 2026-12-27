@@ -113,7 +113,29 @@ mod subagent_card;
 mod thread_search_bar;
 mod thread_view;
 pub use message_queue::*;
+pub use subagent_card::SubagentStatus;
 pub use thread_view::*;
+
+/// Returns the status and whether the subagent can be stopped, computed the
+/// same way the subagent card in the parent thread does.
+pub fn subagent_status(
+    parent: &acp_thread::AcpThread,
+    subagent: &Entity<acp_thread::AcpThread>,
+    cx: &App,
+) -> (SubagentStatus, bool) {
+    let subagent_thread = subagent.read(cx);
+    let state = parent
+        .tool_call_for_subagent(subagent_thread.session_id())
+        .map(|tool_call| {
+            subagent_card::SubagentCardState::for_subagent_tool_call(
+                tool_call,
+                Some(subagent_thread),
+                cx,
+            )
+        })
+        .unwrap_or_else(|| subagent_card::SubagentCardState::from_acp_subagent(subagent_thread, None));
+    (state.status, state.can_stop)
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum ThreadFeedback {
