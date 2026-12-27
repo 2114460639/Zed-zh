@@ -640,10 +640,11 @@ impl EditPredictionButton {
 
         let available_providers = get_available_providers(cx);
 
-        let providers: Vec<_> = available_providers
+        let mut providers: Vec<_> = available_providers
             .into_iter()
             .filter(|p| *p != EditPredictionProvider::None)
             .collect();
+        providers.push(EditPredictionProvider::None);
 
         if !providers.is_empty() {
             menu = menu
@@ -651,8 +652,9 @@ impl EditPredictionButton {
                 .header(t!("edit_prediction_ui.edit_prediction_button.providers"));
 
             for provider in providers {
-                let Some(name) = provider.display_name() else {
-                    continue;
+                let name: SharedString = match provider.display_name() {
+                    Some(name) => name.into(),
+                    None => t!("settings_ui.edit_prediction_provider_setup.provider_none").into(),
                 };
                 let is_current = provider == current_provider;
                 let is_disabled_zed_provider =
@@ -1165,10 +1167,7 @@ impl EditPredictionButton {
         cx: &mut Context<Self>,
     ) -> Entity<ContextMenu> {
         ContextMenu::build(window, cx, |mut menu, window, cx| {
-            if matches!(
-                provider,
-                EditPredictionProvider::None | EditPredictionProvider::Zed
-            ) {
+            if provider == EditPredictionProvider::Zed {
                 menu = menu
                     .custom_row(move |_window, _cx| {
                         Label::new(t!(

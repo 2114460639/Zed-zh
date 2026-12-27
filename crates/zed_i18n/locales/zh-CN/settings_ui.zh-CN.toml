@@ -68,6 +68,7 @@ edit_predictions_open_ai_compatible_api_prompt_format_description = "请求预�
 edit_predictions_open_ai_compatible_api_prompt_format_title = "提示词格式"
 env_var_hint = "或设置 %{env_var} 环境变量并重启 Zed。"
 no_provider_set = "未设置提供方"
+provider_none = "关闭"
 provider = "提供方"
 provider_description = "选择用于编辑预测的提供方。"
 reset_key = "重置密钥"

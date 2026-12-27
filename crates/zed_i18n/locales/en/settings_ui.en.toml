@@ -68,6 +68,7 @@ edit_predictions_open_ai_compatible_api_prompt_format_description = "The prompt 
 edit_predictions_open_ai_compatible_api_prompt_format_title = "Prompt Format"
 env_var_hint = "Or set the %{env_var} env var and restart Zed."
 no_provider_set = "No provider set"
+provider_none = "Off"
 provider = "Provider"
 provider_description = "Select which provider to use for edit predictions."
 reset_key = "Reset Key"

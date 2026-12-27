@@ -6,7 +6,7 @@ use edit_prediction::{
 };
 use edit_prediction_ui::{get_available_providers, set_completion_provider};
 use gpui::{App, Entity, ScrollHandle, TaskExt, prelude::*};
-use language::language_settings::AllLanguageSettings;
+use language::language_settings::{AllLanguageSettings, EditPredictionProvider};
 
 use settings::Settings as _;
 use ui::{ButtonLink, ConfiguredApiCard, ContextMenu, DropdownMenu, DropdownStyle, prelude::*};
@@ -135,7 +135,11 @@ fn render_provider_dropdown(window: &mut Window, cx: &mut App) -> AnyElement {
         .display_name()
         .map(ToString::to_string)
         .unwrap_or_else(|| {
-            t!("settings_ui.edit_prediction_provider_setup.no_provider_set").to_string()
+            if current_provider == EditPredictionProvider::None {
+                t!("settings_ui.edit_prediction_provider_setup.provider_none").to_string()
+            } else {
+                t!("settings_ui.edit_prediction_provider_setup.no_provider_set").to_string()
+            }
         });
 
     let menu = ContextMenu::build(window, cx, move |mut menu, _, cx| {
@@ -155,6 +159,20 @@ fn render_provider_dropdown(window: &mut Window, cx: &mut App) -> AnyElement {
                 }
             });
         }
+
+        let is_none = current_provider == EditPredictionProvider::None;
+        menu = menu.toggleable_entry(
+            t!("settings_ui.edit_prediction_provider_setup.provider_none"),
+            is_none,
+            IconPosition::Start,
+            None,
+            {
+                let fs = fs.clone();
+                move |_, cx| {
+                    set_completion_provider(fs.clone(), cx, EditPredictionProvider::None);
+                }
+            },
+        );
         menu
     });
 
