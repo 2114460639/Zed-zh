@@ -772,6 +772,7 @@ pub struct ThreadView {
     /// its allow buttons stay disabled. See [`Self::sandbox_confusable_findings`].
     acknowledged_confusable_warnings: HashSet<acp_v2::ToolCallId>,
     pub subagent_scroll_handles: RefCell<HashMap<acp_v2::SessionId, ScrollHandle>>,
+    subagent_tree_collapsed: bool,
     pub edits_expanded: bool,
     pub plan_expanded: bool,
     pub queue_expanded: bool,
@@ -1383,6 +1384,7 @@ impl ThreadView {
             collapsed_sandbox_network_details: HashSet::default(),
             acknowledged_confusable_warnings: HashSet::default(),
             subagent_scroll_handles: RefCell::new(HashMap::default()),
+            subagent_tree_collapsed: false,
             edits_expanded: false,
             plan_expanded: false,
             queue_expanded: true,
@@ -5873,7 +5875,11 @@ impl ThreadView {
         }
     }
 
-    fn render_subagent_tree(&self, _window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+    fn render_subagent_tree_panel(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if self.parent_session_id.is_some() {
             return None;
         }
@@ -5890,125 +5896,196 @@ impl ThreadView {
             .count();
         let server_view = self.server_view.clone();
 
+        if self.subagent_tree_collapsed {
+            return Some(
+                v_flex()
+                    .id("subagent-tree-collapsed")
+                    .h_full()
+                    .w(px(32.))
+                    .flex_none()
+                    .items_center()
+                    .py_1()
+                    .gap_1()
+                    .border_r_1()
+                    .border_color(cx.theme().colors().border)
+                    .bg(cx.theme().colors().panel_background)
+                    .child(
+                        IconButton::new("expand-subagent-tree", IconName::ChevronRight)
+                            .icon_size(IconSize::Small)
+                            .tooltip(Tooltip::text("展开子智能体"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.subagent_tree_collapsed = false;
+                                cx.notify();
+                            })),
+                    )
+                    .when(running > 0, |this| {
+                        this.child(
+                            div()
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(cx.theme().colors().icon_accent),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+
         Some(
             v_flex()
-                .w_full()
-                .px_2()
-                .py_1()
-                .gap_1()
-                .border_b_1()
+                .id("subagent-tree-panel")
+                .h_full()
+                .w(px(240.))
+                .flex_none()
+                .border_r_1()
                 .border_color(cx.theme().colors().border)
                 .bg(cx.theme().colors().panel_background)
                 .child(
                     h_flex()
+                        .w_full()
+                        .px_2()
+                        .py_1()
                         .gap_1p5()
+                        .justify_between()
+                        .border_b_1()
+                        .border_color(cx.theme().colors().border)
                         .child(
-                            Icon::new(IconName::Sparkle)
-                                .size(IconSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .child(
-                            Label::new(format!("子智能体 {total}"))
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .when(running > 0, |this| {
-                            this.child(
-                                Label::new(format!("· {running} 运行中"))
-                                    .size(LabelSize::Small)
-                                    .color(Color::Accent),
-                            )
-                        }),
-                )
-                .children(subagents.into_iter().enumerate().map(
-                    |(ix, (depth, subagent, state))| {
-                        let session_id = subagent.read(cx).session_id().clone();
-                        let title = state.title(subagent.read(cx).title());
-                        let model_name = server_view
-                            .upgrade()
-                            .and_then(|server_view| server_view.read(cx).thread_view(&session_id))
-                            .and_then(|view| view.read(cx).as_native_thread(cx))
-                            .and_then(|thread| {
-                                let thread = thread.read(cx);
-                                thread.model().map(|model| model.name().0)
-                            });
-                        let can_stop = state.can_stop;
-                        let server_view_for_open = server_view.clone();
-                        let session_id_for_open = session_id.clone();
-                        let subagent_for_stop = subagent.clone();
-
-                        h_flex()
-                            .id(format!("subagent-tree-row-{ix}"))
-                            .w_full()
-                            .pl(px((depth as f32) * 12.0))
-                            .pr_1()
-                            .py_0p5()
-                            .gap_1p5()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(cx.theme().colors().element_hover))
-                            .on_click(cx.listener(move |_this, _, window, cx| {
-                                if let Some(server_view) = server_view_for_open.upgrade() {
-                                    server_view.update(cx, |view, cx| {
-                                        view.navigate_to_thread(
-                                            session_id_for_open.clone(),
-                                            window,
-                                            cx,
-                                        )
-                                    });
-                                }
-                            }))
-                            .child(match state.status {
-                                SubagentStatus::Running => SpinnerLabel::new()
-                                    .size(LabelSize::Small)
-                                    .into_any_element(),
-                                SubagentStatus::Completed => Icon::new(IconName::Check)
-                                    .size(IconSize::Small)
-                                    .color(Color::Success)
-                                    .into_any_element(),
-                                SubagentStatus::Failed => Icon::new(IconName::Close)
-                                    .size(IconSize::Small)
-                                    .color(Color::Error)
-                                    .into_any_element(),
-                                SubagentStatus::Canceled
-                                | SubagentStatus::Idle
-                                | SubagentStatus::Unknown => Icon::new(IconName::Circle)
-                                    .size(IconSize::Small)
-                                    .color(Color::Muted)
-                                    .into_any_element(),
-                            })
-                            .child(
-                                Label::new(title.to_string())
-                                    .size(LabelSize::Small)
-                                    .flex_1()
-                                    .truncate(),
-                            )
-                            .when_some(model_name, |this, model_name| {
-                                this.child(
-                                    Label::new(format!("· {model_name}"))
+                            h_flex()
+                                .gap_1p5()
+                                .min_w_0()
+                                .child(
+                                    Icon::new(IconName::Folder)
+                                        .size(IconSize::Small)
+                                        .color(Color::Muted),
+                                )
+                                .child(
+                                    Label::new("子智能体")
                                         .size(LabelSize::Small)
-                                        .color(Color::Muted)
-                                        .truncate(),
+                                        .color(Color::Muted),
                                 )
-                            })
-                            .when(can_stop, |this| {
-                                this.child(
-                                    IconButton::new(
-                                        format!("stop-subagent-tree-{ix}"),
-                                        IconName::Stop,
+                                .child(
+                                    Label::new(format!("{total}"))
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted),
+                                )
+                                .when(running > 0, |this| {
+                                    this.child(
+                                        Label::new(format!("· {running} 运行中"))
+                                            .size(LabelSize::Small)
+                                            .color(Color::Accent),
                                     )
-                                    .icon_size(IconSize::Small)
-                                    .icon_color(Color::Error)
-                                    .tooltip(Tooltip::text(t!(
-                                        "agent_ui.thread_view.stop_subagent"
-                                    )))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.cancel_thread(&subagent_for_stop, cx).detach();
-                                    })),
-                                )
-                            })
-                    },
-                )),
+                                }),
+                        )
+                        .child(
+                            IconButton::new("collapse-subagent-tree", IconName::ChevronLeft)
+                                .icon_size(IconSize::Small)
+                                .tooltip(Tooltip::text("收起子智能体"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.subagent_tree_collapsed = true;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(
+                    v_flex()
+                        .id("subagent-tree-list")
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .py_1()
+                        .overflow_y_scroll()
+                        .children(subagents.into_iter().enumerate().map(
+                            |(ix, (depth, subagent, state))| {
+                                let session_id = subagent.read(cx).session_id().clone();
+                                let title = state.title(subagent.read(cx).title());
+                                let model_name = server_view
+                                    .upgrade()
+                                    .and_then(|server_view| {
+                                        server_view.read(cx).thread_view(&session_id)
+                                    })
+                                    .and_then(|view| view.read(cx).as_native_thread(cx))
+                                    .and_then(|thread| {
+                                        let thread = thread.read(cx);
+                                        thread.model().map(|model| model.name().0)
+                                    });
+                                let can_stop = state.can_stop;
+                                let server_view_for_open = server_view.clone();
+                                let session_id_for_open = session_id.clone();
+                                let subagent_for_stop = subagent.clone();
+
+                                h_flex()
+                                    .id(format!("subagent-tree-row-{ix}"))
+                                    .w_full()
+                                    .pl(px(8. + (depth as f32) * 14.))
+                                    .pr_1()
+                                    .py_1()
+                                    .gap_1p5()
+                                    .items_center()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(cx.theme().colors().element_hover))
+                                    .on_click(cx.listener(move |_this, _, window, cx| {
+                                        if let Some(server_view) = server_view_for_open.upgrade() {
+                                            server_view.update(cx, |view, cx| {
+                                                view.navigate_to_thread(
+                                                    session_id_for_open.clone(),
+                                                    window,
+                                                    cx,
+                                                )
+                                            });
+                                        }
+                                    }))
+                                    .child(match state.status {
+                                        SubagentStatus::Running => SpinnerLabel::new()
+                                            .size(LabelSize::Small)
+                                            .into_any_element(),
+                                        SubagentStatus::Completed => Icon::new(IconName::Check)
+                                            .size(IconSize::Small)
+                                            .color(Color::Success)
+                                            .into_any_element(),
+                                        SubagentStatus::Failed => Icon::new(IconName::Close)
+                                            .size(IconSize::Small)
+                                            .color(Color::Error)
+                                            .into_any_element(),
+                                        SubagentStatus::Canceled
+                                        | SubagentStatus::Idle
+                                        | SubagentStatus::Unknown => Icon::new(IconName::Circle)
+                                            .size(IconSize::Small)
+                                            .color(Color::Muted)
+                                            .into_any_element(),
+                                    })
+                                    .child(
+                                        Label::new(title.to_string())
+                                            .size(LabelSize::Small)
+                                            .flex_1()
+                                            .truncate(),
+                                    )
+                                    .when_some(model_name, |this, model_name| {
+                                        this.child(
+                                            Label::new(format!("· {model_name}"))
+                                                .size(LabelSize::Small)
+                                                .color(Color::Muted)
+                                                .truncate(),
+                                        )
+                                    })
+                                    .when(can_stop, |this| {
+                                        this.child(
+                                            IconButton::new(
+                                                format!("stop-subagent-tree-{ix}"),
+                                                IconName::Stop,
+                                            )
+                                            .icon_size(IconSize::Small)
+                                            .icon_color(Color::Error)
+                                            .tooltip(Tooltip::text(t!(
+                                                "agent_ui.thread_view.stop_subagent"
+                                            )))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.cancel_thread(&subagent_for_stop, cx).detach();
+                                            })),
+                                        )
+                                    })
+                            },
+                        )),
+                )
+                .into_any_element(),
         )
     }
 
@@ -15209,43 +15286,55 @@ impl Render for ThreadView {
                 }
             }))
             .size_full()
-            .children(self.render_subagent_titlebar(cx))
-            .children(self.render_subagent_tree(window, cx))
-            .when_some(
-                self.thread_search_visible
-                    .then(|| self.thread_search_bar.clone())
-                    .flatten(),
-                |this, bar| this.child(bar),
-            )
-            .child(conversation)
-            .children(self.render_multi_root_callout(cx))
-            .children(self.render_activity_bar(window, cx))
-            .when_some(
-                self.render_recoverable_submissions(cx),
-                |this, submissions| this.child(submissions),
-            )
-            .when_some(self.render_session_notices(cx), |this, notices| {
-                this.child(notices)
+            .map(|this| {
+                let main_column = v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .children(self.render_subagent_titlebar(cx))
+                    .when_some(
+                        self.thread_search_visible
+                            .then(|| self.thread_search_bar.clone())
+                            .flatten(),
+                        |this, bar| this.child(bar),
+                    )
+                    .child(conversation)
+                    .children(self.render_multi_root_callout(cx))
+                    .children(self.render_activity_bar(window, cx))
+                    .when_some(
+                        self.render_recoverable_submissions(cx),
+                        |this, submissions| this.child(submissions),
+                    )
+                    .when_some(self.render_session_notices(cx), |this, notices| {
+                        this.child(notices)
+                    })
+                    .when(self.show_external_source_prompt_warning, |this| {
+                        this.child(self.render_external_source_prompt_warning(cx))
+                    })
+                    .when(self.show_codex_windows_warning, |this| {
+                        this.child(self.render_codex_windows_warning(cx))
+                    })
+                    .children(self.render_skill_loading_issues(cx))
+                    .children(self.render_thread_retry_status_callout(cx))
+                    .children(self.render_thread_error(window, cx))
+                    .when_some(
+                        match has_messages {
+                            true => None,
+                            false => self.new_server_version_available.clone(),
+                        },
+                        |this, version| this.child(self.render_new_version_callout(&version, cx)),
+                    )
+                    .children(self.render_token_limit_callout(cx))
+                    .children(self.render_request_elicitations(cx))
+                    .child(self.render_message_editor(window, cx));
+
+                match self.render_subagent_tree_panel(window, cx) {
+                    Some(tree) => this
+                        .child(h_flex().size_full().min_h_0().child(tree).child(main_column))
+                        .into_any_element(),
+                    None => this.child(main_column).into_any_element(),
+                }
             })
-            .when(self.show_external_source_prompt_warning, |this| {
-                this.child(self.render_external_source_prompt_warning(cx))
-            })
-            .when(self.show_codex_windows_warning, |this| {
-                this.child(self.render_codex_windows_warning(cx))
-            })
-            .children(self.render_skill_loading_issues(cx))
-            .children(self.render_thread_retry_status_callout(cx))
-            .children(self.render_thread_error(window, cx))
-            .when_some(
-                match has_messages {
-                    true => None,
-                    false => self.new_server_version_available.clone(),
-                },
-                |this, version| this.child(self.render_new_version_callout(&version, cx)),
-            )
-            .children(self.render_token_limit_callout(cx))
-            .children(self.render_request_elicitations(cx))
-            .child(self.render_message_editor(window, cx))
     }
 }
 
