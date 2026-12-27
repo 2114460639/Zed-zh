@@ -1445,6 +1445,11 @@
     //
     // Default: true
     "auto_save_edits": true,
+    // Whether to automatically keep the agent's file edits when a turn finishes,
+    // instead of waiting for the user to click "Keep All" in the review card.
+    //
+    // Default: true
+    "auto_keep_edits": true,
     // Whether each new subagent works in its own git worktree, so parallel
     // subagents don't collide on writes. Changes are committed and merged back
     // into the parent worktree when the subagent finishes.

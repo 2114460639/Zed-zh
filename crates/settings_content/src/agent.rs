@@ -357,6 +357,11 @@ pub struct AgentSettingsContent {
     ///
     /// Default: true
     pub auto_save_edits: Option<bool>,
+    /// Whether to automatically keep the agent's file edits when a turn finishes,
+    /// instead of waiting for the user to click "Keep All" in the review card.
+    ///
+    /// Default: true
+    pub auto_keep_edits: Option<bool>,
     /// Whether each new subagent works in its own git worktree, so parallel
     /// subagents don't collide on writes. Changes are committed and merged back
     /// into the parent worktree when the subagent finishes.

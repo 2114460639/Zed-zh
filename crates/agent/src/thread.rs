@@ -3119,6 +3119,14 @@ impl Thread {
                 )
                 .await;
 
+                _ = this.update(cx, |this, cx| {
+                    if AgentSettings::get_global(cx).auto_keep_edits {
+                        this.action_log.update(cx, |action_log, cx| {
+                            action_log.keep_all_edits(None, cx);
+                        });
+                    }
+                });
+
                 // Check if we were cancelled - if so, cancel() already took running_turn
                 // and we shouldn't touch it (it might be a NEW turn now)
                 let was_cancelled = *cancellation_rx.borrow();
