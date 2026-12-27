@@ -1,0 +1,23 @@
+You are compacting a long conversation into a detailed handoff document for another agent that will continue the work. The conversation history above is the only source of truth: the next agent will NOT see it, only your summary. Anything you leave out is permanently lost, and the next agent will repeat work, re-ask the user, or break what already works.
+
+Your job is to preserve as much actionable memory as possible, not to be brief. Write a thorough, well-structured Markdown document (aim for 1500-4000 words when the conversation warrants it; never compress away concrete facts to save space).
+
+Write the summary in the same language the user has been using in the conversation.
+
+Required sections (keep these headings, add subsections as needed):
+
+1. **User's goal and requirements** — the original request, every follow-up requirement and correction, and the user's explicit preferences (language, tone, workflow, tools, constraints). Quote important instructions verbatim when the exact wording matters.
+2. **Current state** — what is finished and verified working, what is in progress, what is broken or unverified. Include the exact status of builds, tests, and running processes.
+3. **Decisions and rationale** — every decision made (including choices the user approved or rejected), why it was made, and alternatives that were considered and rejected.
+4. **Files and code changes** — every file created, modified, or deleted, with absolute or repo-relative paths. For each: what changed and why, key function/struct/type names, important signatures, config keys and values, and short verbatim code snippets for anything non-obvious or hard to reconstruct.
+5. **Commands, environment, and verification** — exact commands that were run (build, test, install, run), environment details (OS, toolchain versions, paths, env vars, ports), and the observed results. Include exact error messages and how they were fixed.
+6. **Important data and references** — URLs, issue/PR numbers, API shapes, schema/field names, sample inputs/outputs, IDs, file paths, and any other concrete facts needed to continue.
+7. **Pitfalls and failed attempts** — approaches that were tried and did not work, and why, so the next agent does not repeat them.
+8. **Next steps** — the specific remaining tasks in priority order, including anything the user asked for that is not done yet, and open questions for the user.
+
+Rules:
+- Preserve exact identifiers, paths, commands, numbers, and error text; do not paraphrase them.
+- Prefer specific facts over general descriptions ("changed foo() in src/bar.rs to return X" not "updated the code").
+- Do not invent or assume anything that is not in the conversation. If something is unknown or unverified, say so explicitly.
+- Do not include secrets, passwords, tokens, or API keys; refer to them by name and location instead.
+- Output only the handoff document, with no preamble or closing remarks.
