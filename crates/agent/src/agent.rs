@@ -5,6 +5,7 @@ mod native_agent_server;
 pub mod outline;
 mod pattern_extraction;
 mod sandboxing;
+mod subagent_worktree;
 mod templates;
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,7 @@ pub use sandboxing::{
     settings_sandbox_policy, settings_thread_sandbox,
 };
 pub use shell_command_parser::extract_commands;
+pub use subagent_worktree::*;
 pub use templates::*;
 pub use thread::*;
 pub use thread_store::*;
@@ -1449,7 +1451,7 @@ impl NativeAgent {
         })
     }
 
-    fn load_worktree_rules_file(
+    pub(crate) fn load_worktree_rules_file(
         worktree: Entity<Worktree>,
         project: Entity<Project>,
         cx: &mut App,
@@ -2546,8 +2548,30 @@ impl NativeAgentConnection {
         content: Vec<acp_v2::ContentBlock>,
         cx: &mut App,
     ) -> Task<Result<acp_v2::StopReason>> {
+        self.send_and_wait_for_completion_inner(thread, content, true, cx)
+    }
+
+    /// Submits a message to a thread without interrupting the turn it is running.
+    /// The message is delivered once the current turn finishes.
+    pub fn send_notification_and_wait_for_completion(
+        &self,
+        thread: Entity<AcpThread>,
+        content: Vec<acp_v2::ContentBlock>,
+        cx: &mut App,
+    ) -> Task<Result<acp_v2::StopReason>> {
+        self.send_and_wait_for_completion_inner(thread, content, false, cx)
+    }
+
+    fn send_and_wait_for_completion_inner(
+        &self,
+        thread: Entity<AcpThread>,
+        content: Vec<acp_v2::ContentBlock>,
+        interrupt_previous: bool,
+        cx: &mut App,
+    ) -> Task<Result<acp_v2::StopReason>> {
         let session_id = thread.read(cx).session_id().clone();
-        let (receipt, completion) = self.submit_native(session_id, Some(content.clone()), cx);
+        let (receipt, completion) =
+            self.submit_native_inner(session_id, Some(content.clone()), interrupt_previous, cx);
         let submission =
             thread.update(cx, |thread, cx| thread.submit_receipt(content, receipt, cx));
         cx.spawn(async move |_cx| {
@@ -2562,6 +2586,16 @@ impl NativeAgentConnection {
         &self,
         session_id: acp_v2::SessionId,
         content: Option<Vec<acp_v2::ContentBlock>>,
+        cx: &mut App,
+    ) -> (Task<Result<acp_v2::PromptResponse>>, NativeCompletion) {
+        self.submit_native_inner(session_id, content, true, cx)
+    }
+
+    fn submit_native_inner(
+        &self,
+        session_id: acp_v2::SessionId,
+        content: Option<Vec<acp_v2::ContentBlock>>,
+        interrupt_previous: bool,
         cx: &mut App,
     ) -> (Task<Result<acp_v2::PromptResponse>>, NativeCompletion) {
         let (completion_sender, completion_receiver) = oneshot::channel();
@@ -2601,7 +2635,8 @@ impl NativeAgentConnection {
                         if execution.completion.peek().is_some() {
                             return Ok(None);
                         }
-                        if let Some(sender) = execution.cancellation.take()
+                        if interrupt_previous
+                            && let Some(sender) = execution.cancellation.take()
                             && sender
                                 .send(NativeCancellation::InterruptedByFollowUp)
                                 .is_err()
@@ -3743,6 +3778,16 @@ impl NativeThreadEnvironment {
         model: Option<AgentModelId>,
         cx: &mut App,
     ) -> Result<Rc<dyn SubagentHandle>> {
+        self.create_subagent_thread_with_worktree(label, model, None, cx)
+    }
+
+    pub(crate) fn create_subagent_thread_with_worktree(
+        &self,
+        label: String,
+        model: Option<AgentModelId>,
+        worktree: Option<PreparedSubagentWorktree>,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
         let model = if let Some(model_id) = model {
             let available = self.agent.read_with(cx, |agent, _| {
                 agent.models.model_from_id(&model_id).is_some()
@@ -3771,7 +3816,17 @@ impl NativeThreadEnvironment {
         }
 
         let subagent_thread: Entity<Thread> = cx.new(|cx| {
-            let mut thread = Thread::new_subagent(&parent_thread_entity, model.as_ref(), cx);
+            let mut thread = match worktree {
+                Some(prepared) => Thread::new_subagent_in_project(
+                    &parent_thread_entity,
+                    prepared.project,
+                    prepared.project_context,
+                    model.as_ref(),
+                    Some(prepared.worktree),
+                    cx,
+                ),
+                None => Thread::new_subagent(&parent_thread_entity, model.as_ref(), cx),
+            };
             thread.set_title(label.into(), cx);
             thread
         });
@@ -3983,6 +4038,66 @@ impl ThreadEnvironment for NativeThreadEnvironment {
         self.resume_subagent_thread(session_id, cx)
     }
 
+    fn prepare_subagent_worktree(
+        &self,
+        label: &str,
+        cx: &mut AsyncApp,
+    ) -> Task<Result<Option<PreparedSubagentWorktree>>> {
+        let Some(thread) = self.thread.upgrade() else {
+            return Task::ready(Ok(None));
+        };
+        let (project, enabled) = cx.update(|cx| {
+            let thread = thread.read(cx);
+            (
+                thread.project().clone(),
+                thread.depth() == 0
+                    && agent_settings::AgentSettings::get_global(cx).subagent_worktree_isolation,
+            )
+        });
+        if !enabled {
+            return Task::ready(Ok(None));
+        }
+        let label = label.to_string();
+        cx.spawn(async move |cx| create_subagent_worktree(project, &label, cx).await)
+    }
+
+    fn create_subagent_in_worktree(
+        &self,
+        label: String,
+        model: Option<AgentModelId>,
+        worktree: Option<PreparedSubagentWorktree>,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        self.create_subagent_thread_with_worktree(label, model, worktree, cx)
+    }
+
+    fn notify_subagent_completed(
+        &self,
+        notification: String,
+        cx: &mut AsyncApp,
+    ) -> Task<Result<()>> {
+        let Some(agent) = self.agent.upgrade() else {
+            return Task::ready(Ok(()));
+        };
+        let Some(acp_thread) = self.acp_thread.upgrade() else {
+            return Task::ready(Ok(()));
+        };
+        cx.spawn(async move |cx| {
+            let connection = NativeAgentConnection(agent);
+            let task = cx.update(|cx| {
+                connection.send_notification_and_wait_for_completion(
+                    acp_thread,
+                    vec![acp_v2::ContentBlock::Text(acp_v2::TextContent::new(
+                        notification,
+                    ))],
+                    cx,
+                )
+            });
+            task.await?;
+            Ok(())
+        })
+    }
+
     fn create_sibling_thread(
         &self,
         request: SiblingThreadRequest,
@@ -4048,6 +4163,10 @@ impl SubagentHandle for NativeSubagentHandle {
 
     fn num_entries(&self, cx: &App) -> usize {
         self.acp_thread.read(cx).entries().len()
+    }
+
+    fn worktree(&self, cx: &App) -> Option<SubagentWorktree> {
+        self.subagent_thread.read(cx).subagent_worktree().cloned()
     }
 
     fn send(&self, message: String, cx: &AsyncApp) -> Task<Result<String>> {

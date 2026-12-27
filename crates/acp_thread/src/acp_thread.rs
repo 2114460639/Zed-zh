@@ -313,6 +313,10 @@ pub fn sandbox_not_applied_from_meta(
         .and_then(|v| serde_json::from_value(v.clone()).ok())
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SubagentSessionInfo {
     /// The session id of the subagent sessiont that was spawned
@@ -322,6 +326,10 @@ pub struct SubagentSessionInfo {
     /// The index of the output of the message that the subagent has returned
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message_end_index: Option<usize>,
+    /// Whether the subagent was spawned to run in the background, so the tool call
+    /// finished before the subagent did.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub background: bool,
 }
 
 /// Helper to extract subagent session id from ACP meta

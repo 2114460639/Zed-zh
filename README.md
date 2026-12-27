@@ -6,6 +6,8 @@ Zed 的简体中文定制分支，面向**内网 / 离线环境**的 AI IDE：�
 - **去除联网依赖**：移除登录 / 账号体系、遥测与自动更新（含「检查更新」「发行说明」菜单）、外部链接与反馈入口、ACP 注册表刷新、扩展市场（改为纯本地导入扩展）。
 - **AI**：新增 `agent.auto_save_edits` 设置（AI 改完文件自动保存）、重写自动压缩提示词、支持 OpenAI 兼容接口（可自定义模型配置）。
 - **总指挥 + 多子智能体**：新增内置 `总指挥`（orchestrator）agent profile，支持自定义指令（`agent.profiles.<id>.instructions`，注入系统提示词）；总指挥并行派发 `spawn_agent` 子智能体（子智能体默认使用 Write 角色），左侧会话列表中当前对话下方以文件树形式显示子智能体（默认折叠只显示最近一个，可展开全部、按层级缩进、点击打开、可停止）。
+- **后台子智能体**：`spawn_agent` 默认后台运行（`background: true`），立即返回 `session_id`，父线程继续工作或结束回合；子智能体完成时向父线程发送 `[子智能体完成通知]` 消息（含结果与合并情况）并唤醒父线程继续汇总。需要同步等待时可传 `background: false`。
+- **独立 git worktree 隔离**：本地 git 仓库中，每个新子智能体在独立 git worktree（基于当前 HEAD 的独立分支，位于 `git.worktree_directory` 下）中工作，避免并行写冲突；完成时自动提交并尝试合并回主工作区，冲突时中止合并并在通知中给出 worktree 路径、分支与冲突文件。可通过 `agent.subagent_worktree_isolation`（默认 `true`）关闭。
 - **主题**：新增 `Trae Dark` 暗色主题。
 
 ## 发布版本

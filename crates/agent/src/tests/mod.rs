@@ -6963,6 +6963,7 @@ async fn test_max_subagent_depth_prevents_tool_registration(cx: &mut TestAppCont
             parent_thread_id: acp_v2::SessionId::new("parent-id"),
             depth: MAX_SUBAGENT_DEPTH - 1,
             outcomes: Vec::new(),
+            worktree: None,
         });
         thread
     });

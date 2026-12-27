@@ -1356,6 +1356,7 @@ mod tests {
             parent_thread_id: parent_id.clone(),
             depth: 1,
             outcomes: Vec::new(),
+            worktree: None,
         });
 
         let mut grandchild_thread = make_thread(
@@ -1366,6 +1367,7 @@ mod tests {
             parent_thread_id: child_id.clone(),
             depth: 2,
             outcomes: Vec::new(),
+            worktree: None,
         });
 
         let unrelated_thread = make_thread(
@@ -1407,6 +1409,7 @@ mod tests {
             parent_thread_id: parent_id.clone(),
             depth: 2,
             outcomes: Vec::new(),
+            worktree: None,
         });
 
         database

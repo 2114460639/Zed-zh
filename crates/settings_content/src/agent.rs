@@ -357,6 +357,12 @@ pub struct AgentSettingsContent {
     ///
     /// Default: true
     pub auto_save_edits: Option<bool>,
+    /// Whether each new subagent works in its own git worktree, so parallel
+    /// subagents don't collide on writes. Changes are committed and merged back
+    /// into the parent worktree when the subagent finishes.
+    ///
+    /// Default: true
+    pub subagent_worktree_isolation: Option<bool>,
     /// Command to automatically run when Zed creates a Terminal Thread shell in the agent panel.
     /// The command is sent to the shell as if typed, so it is interpreted by your
     /// configured shell (including on Windows and remote/WSL projects).

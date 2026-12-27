@@ -7972,6 +7972,7 @@ pub(crate) mod tests {
                 session_id: acp_v2::SessionId::new("child"),
                 message_start_index: 2,
                 message_end_index: Some(5),
+                background: false,
             })
             .expect("subagent session info should serialize"),
         )]);
@@ -8122,6 +8123,7 @@ pub(crate) mod tests {
                     session_id: acp_v2::SessionId::new("child"),
                     message_start_index: 0,
                     message_end_index: end,
+                    background: false,
                 })
                 .expect("subagent session info should serialize"),
             )]);
@@ -8231,6 +8233,7 @@ pub(crate) mod tests {
                 session_id: acp_v2::SessionId::new("child"),
                 message_start_index: 0,
                 message_end_index: Some(0),
+                background: false,
             })
             .expect("subagent session info should serialize"),
         )]);
@@ -19706,6 +19709,7 @@ pub(crate) mod tests {
                     session_id: child_session_id.clone(),
                     message_start_index: 0,
                     message_end_index: None,
+                    background: false,
                 })
                 .expect("subagent session info should serialize"),
             )]));
@@ -21413,6 +21417,7 @@ pub(crate) mod tests {
                         session_id: child_session_id.clone(),
                         message_start_index: 0,
                         message_end_index: None,
+                        background: false,
                     })
                     .expect("subagent session context"),
                 )]));

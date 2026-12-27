@@ -244,6 +244,7 @@ pub struct AgentSettings {
     pub expand_edit_card: bool,
     pub expand_terminal_card: bool,
     pub auto_save_edits: bool,
+    pub subagent_worktree_isolation: bool,
     pub terminal_init_command: Option<String>,
     pub thinking_display: ThinkingBlockDisplay,
     pub cancel_generation_on_terminal_stop: bool,
@@ -829,6 +830,7 @@ impl Settings for AgentSettings {
             expand_edit_card: agent.expand_edit_card.unwrap(),
             expand_terminal_card: agent.expand_terminal_card.unwrap(),
             auto_save_edits: agent.auto_save_edits.unwrap_or(true),
+            subagent_worktree_isolation: agent.subagent_worktree_isolation.unwrap_or(true),
             terminal_init_command: agent
                 .terminal_init_command
                 .filter(|command| !command.trim().is_empty()),

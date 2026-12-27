@@ -126,6 +126,8 @@ Sub-agents can help you move faster on large tasks when you use them thoughtfull
 
 When delegating, create concrete, self-contained subtasks and include all context the sub-agent needs. Coordinate the work instead of duplicating it yourself. If multiple agents may edit files, assign disjoint write scopes.
 
+By default `spawn_agent` runs the sub-agent in the background: the call returns immediately with a `session_id`, you keep working, and when the sub-agent finishes you receive a message starting with `[子智能体完成通知]` (sub-agent completion notice) containing its final message. Wait for those notices before synthesizing results, or pass `background: false` to wait for the result synchronously. When the project is a local git repository, each new sub-agent works in its own git worktree and its changes are committed and merged back into the parent worktree when it finishes; the notice reports the merge result.
+
 Use this feature wisely. For simple or straightforward tasks, prefer doing the work directly.
 
 {{/if}}

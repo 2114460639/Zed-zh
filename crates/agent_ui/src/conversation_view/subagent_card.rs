@@ -238,15 +238,39 @@ impl SubagentCardState {
         cx: &App,
     ) -> Self {
         let card = Self::from_tool_call(tool_call, cx);
-        let Some(SubagentEntries {
-            start,
-            end: Some(end),
-        }) = card.entries
-        else {
+        let Some(SubagentEntries { start, end }) = card.entries else {
             return card;
         };
         let Some(subagent) = subagent.filter(|subagent| subagent.subagent_association().is_some())
         else {
+            return card;
+        };
+        let is_background = tool_call
+            .subagent_session_info
+            .as_ref()
+            .is_some_and(|info| info.background);
+        if is_background && end.is_none() {
+            // A background subagent's tool call finishes when the subagent is spawned,
+            // so its status comes from the subagent's own state and recorded outcomes.
+            let (status, error) = match subagent.subagent_outcome_after(start) {
+                Some(outcome) => SubagentStatus::from_reported_state(Some(outcome)),
+                None => match subagent.foreground_state() {
+                    Some(state) => SubagentStatus::from_reported_state(Some(state)),
+                    None => (SubagentStatus::Running, None),
+                },
+            };
+            let can_cancel = subagent
+                .subagent_association()
+                .is_some_and(|association| association.can_cancel);
+            return Self {
+                status,
+                error,
+                can_stop: status == SubagentStatus::Running && can_cancel,
+                entries: Some(SubagentEntries { start, end: None }),
+                ..card
+            };
+        }
+        let Some(end) = end else {
             return card;
         };
         let next_run_start = subagent

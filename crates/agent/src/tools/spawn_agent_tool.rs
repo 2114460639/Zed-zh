@@ -7,10 +7,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::rc::Rc;
 use std::sync::Arc;
+use util::ResultExt as _;
 
 use acp_thread::AgentModelId;
 
-use crate::{AgentTool, ThreadEnvironment, ToolCallEventStream, ToolInput};
+use crate::{
+    AgentTool, SubagentWorktree, SubagentWorktreeOutcome, ThreadEnvironment, ToolCallEventStream,
+    ToolInput, finalize_subagent_worktree,
+};
 
 /// Spawn a sub-agent for a well-scoped task.
 ///
@@ -38,6 +42,16 @@ use crate::{AgentTool, ThreadEnvironment, ToolCallEventStream, ToolInput};
 /// - Do not silently choose a different model when an explicit model is unavailable unless the user allowed fallback.
 /// - A resumed session keeps its existing model, so `model` cannot be combined with `session_id`.
 ///
+/// ### Background execution
+/// - By default the subagent runs in the background: this call returns immediately with a `session_id` and the parent keeps working.
+/// - When the subagent finishes, the parent receives a message starting with `[子智能体完成通知]` (subagent completion notice) containing the subagent's final message and, when worktree isolation is active, how its changes were merged back.
+/// - Wait for those notices before synthesizing results, or pass `background: false` to wait for the subagent's result synchronously.
+///
+/// ### Worktree isolation
+/// - When the project is a local git repository, each new subagent works in its own git worktree (on a dedicated branch based on the current HEAD), so parallel subagents don't collide on writes.
+/// - Uncommitted changes in the parent worktree are not visible to the subagent.
+/// - When the subagent finishes, its changes are committed automatically and merged back into the parent worktree. If the merge conflicts, the merge is aborted and the notice names the worktree, branch, and conflicting files.
+///
 /// ### Output
 /// - You will receive only the agent's final message as output.
 /// - Successful calls return a session_id that you can use for follow-up messages.
@@ -57,6 +71,9 @@ pub struct SpawnAgentToolInput {
     /// Omit to preserve default behavior.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Whether to run the subagent in the background. Defaults to true: the call returns immediately and the parent is notified when the subagent finishes. Set to false to wait for the subagent's result before continuing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<bool>,
 }
 
 fn deserialize_session_id<'de, D>(deserializer: D) -> Result<Option<acp_v2::SessionId>, D::Error>
@@ -88,6 +105,11 @@ pub enum SpawnAgentToolOutput {
         output: String,
         session_info: SubagentSessionInfo,
     },
+    Background {
+        session_id: acp_v2::SessionId,
+        message: String,
+        session_info: SubagentSessionInfo,
+    },
     Error {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[serde(default)]
@@ -109,6 +131,17 @@ impl From<SpawnAgentToolOutput> for LanguageModelToolResultContent {
             )
             .unwrap_or_else(|e| format!("Failed to serialize spawn_agent output: {e}"))
             .into(),
+            SpawnAgentToolOutput::Background {
+                session_id,
+                message,
+                session_info: _, // Don't show this to the model
+            } => serde_json::to_string(&serde_json::json!({
+                "session_id": session_id,
+                "status": "running_in_background",
+                "message": message,
+            }))
+            .unwrap_or_else(|e| format!("Failed to serialize spawn_agent output: {e}"))
+            .into(),
             SpawnAgentToolOutput::Error {
                 session_id,
                 error,
@@ -120,6 +153,27 @@ impl From<SpawnAgentToolOutput> for LanguageModelToolResultContent {
             .into(),
         }
     }
+}
+
+fn subagent_completion_notification(
+    label: &str,
+    session_id: &acp_v2::SessionId,
+    result: &Result<String>,
+    worktree: Option<&SubagentWorktree>,
+    worktree_outcome: Option<&SubagentWorktreeOutcome>,
+) -> String {
+    let mut notification = match result {
+        Ok(output) => format!(
+            "[子智能体完成通知]\n子智能体「{label}」已完成（session_id: {session_id}）。\n\n结果：\n{output}"
+        ),
+        Err(error) => format!(
+            "[子智能体完成通知]\n子智能体「{label}」执行失败（session_id: {session_id}）。\n\n错误：{error}"
+        ),
+    };
+    if let (Some(worktree), Some(outcome)) = (worktree, worktree_outcome) {
+        notification.push_str(&format!("\n\n[工作区] {}", outcome.describe(worktree)));
+    }
+    notification
 }
 
 /// Tool that spawns an agent thread to work on a task.
@@ -179,17 +233,34 @@ impl AgentTool for SpawnAgentTool {
                 message,
                 session_id,
                 model,
+                background,
             } = input;
+            let background = background.unwrap_or(true);
+
+            let prepared_worktree = if session_id.is_none() {
+                match self.environment.prepare_subagent_worktree(&label, cx).await {
+                    Ok(worktree) => worktree,
+                    Err(error) => {
+                        log::warn!("Failed to prepare subagent worktree: {error:#}");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+
             let (subagent, mut session_info) = cx.update(|cx| {
                 let subagent = match (session_id, model) {
                     (Some(_), Some(_)) => Err(anyhow::anyhow!(
                         "model cannot be changed when resuming a subagent session"
                     )),
                     (Some(session_id), None) => self.environment.resume_subagent(session_id, cx),
-                    (None, model) => {
-                        self.environment
-                            .create_subagent(label, model.map(AgentModelId::from), cx)
-                    }
+                    (None, model) => self.environment.create_subagent_in_worktree(
+                        label.clone(),
+                        model.map(AgentModelId::from),
+                        prepared_worktree,
+                        cx,
+                    ),
                 };
                 let subagent = subagent.map_err(|err| SpawnAgentToolOutput::Error {
                     session_id: None,
@@ -200,6 +271,7 @@ impl AgentTool for SpawnAgentTool {
                     session_id: subagent.id(),
                     message_start_index: subagent.num_entries(cx),
                     message_end_index: None,
+                    background,
                 };
 
                 event_stream.update_fields(|update| {
@@ -211,6 +283,65 @@ impl AgentTool for SpawnAgentTool {
 
                 Ok((subagent, session_info))
             })?;
+
+            if background {
+                let environment = self.environment.clone();
+                let label_for_task = label.clone();
+                let session_info_for_task = session_info.clone();
+                cx.spawn(async move |cx| {
+                    let send_result = subagent.send(message, cx).await;
+                    let status = if send_result.is_ok() {
+                        "completed"
+                    } else {
+                        "error"
+                    };
+                    telemetry::event!(
+                        "Subagent Completed",
+                        subagent_session = session_info_for_task.session_id.to_string(),
+                        status,
+                    );
+                    let worktree = cx.update(|cx| subagent.worktree(cx));
+                    let worktree_outcome = match &worktree {
+                        Some(worktree) => {
+                            Some(finalize_subagent_worktree(worktree, &label_for_task, cx).await)
+                        }
+                        None => None,
+                    };
+                    let notification = subagent_completion_notification(
+                        &label_for_task,
+                        &session_info_for_task.session_id,
+                        &send_result,
+                        worktree.as_ref(),
+                        worktree_outcome.as_ref(),
+                    );
+                    environment
+                        .notify_subagent_completed(notification, cx)
+                        .await
+                        .log_err();
+                })
+                .detach();
+
+                let message = format!(
+                    "Subagent \"{label}\" was started in the background (session_id: {}). It is running now; you will receive a completion notice message when it finishes. Continue with other work or end your turn and wait for the notice.",
+                    session_info.session_id
+                );
+                let meta = Some(acp_v2::Meta::from_iter([(
+                    SUBAGENT_SESSION_INFO_META_KEY.into(),
+                    serde_json::json!(&session_info),
+                )]));
+                event_stream.update_fields(|update| {
+                    let update = update.content(vec![message.clone().into()]);
+                    match meta {
+                        Some(meta) => update.meta(meta),
+                        None => update,
+                    }
+                });
+                return Ok(SpawnAgentToolOutput::Background {
+                    session_id: session_info.session_id.clone(),
+                    message,
+                    session_info,
+                });
+            }
 
             let send_result = subagent.send(message, cx).await;
 
@@ -228,22 +359,42 @@ impl AgentTool for SpawnAgentTool {
             session_info.message_end_index =
                 cx.update(|cx| Some(subagent.num_entries(cx).saturating_sub(1)));
 
+            let worktree = cx.update(|cx| subagent.worktree(cx));
+            let worktree_outcome = match &worktree {
+                Some(worktree) => Some(finalize_subagent_worktree(worktree, &label, cx).await),
+                None => None,
+            };
+            let worktree_note = worktree
+                .as_ref()
+                .zip(worktree_outcome.as_ref())
+                .map(|(worktree, outcome)| outcome.describe(worktree));
+
             let meta = Some(acp_v2::Meta::from_iter([(
                 SUBAGENT_SESSION_INFO_META_KEY.into(),
                 serde_json::json!(&session_info),
             )]));
 
             let (output, result) = match send_result {
-                Ok(output) => (
-                    output.clone(),
-                    Ok(SpawnAgentToolOutput::Success {
-                        session_id: session_info.session_id.clone(),
-                        session_info,
-                        output,
-                    }),
-                ),
+                Ok(output) => {
+                    let output = match &worktree_note {
+                        Some(note) => format!("{output}\n\n[工作区] {note}"),
+                        None => output,
+                    };
+                    (
+                        output.clone(),
+                        Ok(SpawnAgentToolOutput::Success {
+                            session_id: session_info.session_id.clone(),
+                            session_info,
+                            output,
+                        }),
+                    )
+                }
                 Err(e) => {
                     let error = e.to_string();
+                    let error = match &worktree_note {
+                        Some(note) => format!("{error}\n\n[工作区] {note}"),
+                        None => error,
+                    };
                     (
                         error.clone(),
                         Err(SpawnAgentToolOutput::Error {
@@ -278,6 +429,11 @@ impl AgentTool for SpawnAgentTool {
                 session_info,
                 ..
             } => (output.into(), Some(session_info)),
+            SpawnAgentToolOutput::Background {
+                message,
+                session_info,
+                ..
+            } => (message.into(), Some(session_info)),
             SpawnAgentToolOutput::Error {
                 error,
                 session_info,

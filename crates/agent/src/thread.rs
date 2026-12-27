@@ -3,9 +3,9 @@ use crate::{
     CreateDirectoryTool, CreateThreadTool, DbLanguageModel, DbThread, DeletePathTool,
     DiagnosticsTool, EditFileTool, FetchTool, FindPathTool, FindReferencesTool, GetCodeActionsTool,
     GoToDefinitionTool, GrepTool, ListAgentsAndModelsTool, ListDirectoryTool, MovePathTool,
-    ProjectSnapshot, ReadFileTool, RenameTool, SandboxedTerminalTool, SpawnAgentTool,
-    SystemPromptTemplate, Template, Templates, TerminalTool, ToolPermissionDecision, WebSearchTool,
-    WriteFileTool, decide_permission_from_settings,
+    PreparedSubagentWorktree, ProjectSnapshot, ReadFileTool, RenameTool, SandboxedTerminalTool,
+    SpawnAgentTool, SubagentWorktree, SystemPromptTemplate, Template, Templates, TerminalTool,
+    ToolPermissionDecision, WebSearchTool, WriteFileTool, decide_permission_from_settings,
 };
 use acp_thread::{AgentModelId, ClientUserMessageId, MentionUri, ProcessOutput};
 use action_log::ActionLog;
@@ -152,6 +152,10 @@ pub struct SubagentContext {
     /// How each run of this subagent ended, so its cards keep their outcomes after a reload.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outcomes: Vec<SubagentOutcome>,
+
+    /// Isolated git worktree this subagent works in, when worktree isolation is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<SubagentWorktree>,
 }
 
 /// How one run of a subagent ended.
@@ -788,6 +792,11 @@ pub trait SubagentHandle {
     fn num_entries(&self, cx: &App) -> usize;
     /// Runs a turn for a given message and returns both the response and the index of that output message.
     fn send(&self, message: String, cx: &AsyncApp) -> Task<Result<String>>;
+    /// The isolated git worktree this subagent works in, if any.
+    fn worktree(&self, cx: &App) -> Option<SubagentWorktree> {
+        let _ = cx;
+        None
+    }
 }
 
 pub trait ThreadEnvironment {
@@ -816,6 +825,37 @@ pub trait ThreadEnvironment {
         Err(anyhow::anyhow!(
             "Resuming subagent sessions is not supported"
         ))
+    }
+
+    /// Prepares an isolated git worktree for a new subagent, when the parent project
+    /// supports it. Returns `Ok(None)` to run the subagent in the parent's project.
+    fn prepare_subagent_worktree(
+        &self,
+        _label: &str,
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<Option<PreparedSubagentWorktree>>> {
+        Task::ready(Ok(None))
+    }
+
+    /// Creates a subagent, optionally in a worktree prepared by
+    /// [`Self::prepare_subagent_worktree`].
+    fn create_subagent_in_worktree(
+        &self,
+        label: String,
+        model: Option<AgentModelId>,
+        _worktree: Option<PreparedSubagentWorktree>,
+        cx: &mut App,
+    ) -> Result<Rc<dyn SubagentHandle>> {
+        self.create_subagent(label, model, cx)
+    }
+
+    /// Delivers a completion notice for a background subagent to the parent thread.
+    fn notify_subagent_completed(
+        &self,
+        _notification: String,
+        _cx: &mut AsyncApp,
+    ) -> Task<Result<()>> {
+        Task::ready(Ok(()))
     }
 
     /// Creates an independent sibling thread visible in the agent sidebar.
@@ -1409,6 +1449,24 @@ impl Thread {
     ) -> Self {
         let project = parent_thread.read(cx).project.clone();
         let project_context = parent_thread.read(cx).project_context.clone();
+        Self::new_subagent_in_project(
+            parent_thread,
+            project,
+            project_context,
+            model_selection,
+            None,
+            cx,
+        )
+    }
+
+    pub fn new_subagent_in_project(
+        parent_thread: &Entity<Thread>,
+        project: Entity<Project>,
+        project_context: Entity<ProjectContext>,
+        model_selection: Option<&LanguageModelSelection>,
+        worktree: Option<SubagentWorktree>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let context_server_registry = parent_thread.read(cx).context_server_registry.clone();
         let templates = parent_thread.read(cx).templates.clone();
         let parent_model = parent_thread.read(cx).model().cloned();
@@ -1428,6 +1486,7 @@ impl Thread {
             parent_thread_id: parent_thread.read(cx).id().clone(),
             depth: parent_thread.read(cx).depth() + 1,
             outcomes: Vec::new(),
+            worktree,
         });
         thread.inherit_parent_settings(parent_thread, cx);
         let model_selection = model_selection
@@ -4731,6 +4790,12 @@ impl Thread {
             .map_or(&[], |context| context.outcomes.as_slice())
     }
 
+    pub fn subagent_worktree(&self) -> Option<&SubagentWorktree> {
+        self.subagent_context
+            .as_ref()
+            .and_then(|context| context.worktree.as_ref())
+    }
+
     pub fn record_subagent_outcome(&mut self, outcome: SubagentOutcome, cx: &mut Context<Self>) {
         let Some(context) = self.subagent_context.as_mut() else {
             return;
@@ -4793,7 +4858,7 @@ impl Thread {
             .profiles
             .get(&self.profile_id)
             .and_then(|profile| profile.instructions.clone());
-        let system_prompt = SystemPromptTemplate {
+        let mut system_prompt = SystemPromptTemplate {
             project: self.project_context.read(cx),
             available_tools,
             model_name: self.model().map(|m| m.name().0.to_string()),
@@ -4811,6 +4876,14 @@ impl Thread {
         .render(&self.templates)
         .context("failed to build system prompt")
         .expect("Invalid template");
+        if let Some(worktree) = self.subagent_worktree() {
+            system_prompt.push_str(&format!(
+                "\n\n## 独立工作区（git worktree）\n\n你正在独立的 git worktree 中工作，工作目录是 `{}`（分支 `{}`）。\n- 所有文件读写、搜索和终端命令都以这个 worktree 为根目录，使用相对路径；不要使用主工作区的绝对路径 `{}`。\n- 如果任务描述里提到主工作区的绝对路径，请把它映射到你的 worktree 根目录下。\n- 你的改动会在完成后自动提交并尝试合并回主工作区。\n",
+                worktree.worktree_path.display(),
+                worktree.branch_name,
+                worktree.parent_worktree_path.display(),
+            ));
+        }
         let mut messages = vec![LanguageModelRequestMessage {
             role: Role::System,
             content: vec![system_prompt.into()],
