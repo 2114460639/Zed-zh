@@ -4291,6 +4291,26 @@ impl Sidebar {
         };
 
         if self.is_thread_active_in_workspace(&metadata.thread_id, workspace, cx) {
+            if let Some(panel) = workspace.read(cx).panel::<AgentPanel>(cx) {
+                let panel = panel.read(cx);
+                if let Some(conversation_view) = panel.active_conversation_view().cloned() {
+                    let active_is_subagent = conversation_view
+                        .read(cx)
+                        .active_thread()
+                        .is_some_and(|view| view.read(cx).parent_session_id.is_some());
+                    let root_session_id = conversation_view
+                        .read(cx)
+                        .root_thread_view()
+                        .map(|view| view.read(cx).thread.read(cx).session_id().clone());
+                    if active_is_subagent
+                        && let Some(root_session_id) = root_session_id
+                    {
+                        conversation_view.update(cx, |view, cx| {
+                            view.navigate_to_thread(root_session_id, window, cx);
+                        });
+                    }
+                }
+            }
             workspace.update(cx, |workspace, cx| {
                 workspace.focus_panel::<AgentPanel>(window, cx);
             });

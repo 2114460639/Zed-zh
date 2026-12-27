@@ -36,6 +36,7 @@ use util::paths::PathStyle;
 use util::rel_path::RelPath;
 use util::truncate_and_remove_front;
 use workspace::Workspace;
+use zed_i18n::t;
 
 use crate::AgentPanel;
 use crate::mention_set::MentionSet;
@@ -240,16 +241,18 @@ impl PromptContextType {
         }
     }
 
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> SharedString {
         match self {
-            Self::File => "Files & Directories",
-            Self::Symbol => "Symbols",
-            Self::Fetch => "Fetch",
-            Self::Thread => "Threads",
-            Self::Skill => "Skills",
-            Self::Diagnostics => "Diagnostics",
-            Self::BranchDiff => "Branch Diff",
+            Self::File => t!("agent_ui.completion_provider.context_file"),
+            Self::Symbol => t!("agent_ui.completion_provider.context_symbol"),
+            Self::Fetch => t!("agent_ui.completion_provider.context_fetch"),
+            Self::Thread => t!("agent_ui.completion_provider.context_thread"),
+            Self::Skill => t!("agent_ui.completion_provider.context_skill"),
+            Self::Diagnostics => t!("agent_ui.completion_provider.context_diagnostics"),
+            Self::BranchDiff => t!("agent_ui.completion_provider.context_branch_diff"),
         }
+        .into_owned()
+        .into()
     }
 
     pub fn icon(&self) -> IconName {
@@ -370,13 +373,18 @@ impl AvailableCommand {
     /// Completion group key and header label for this command's category.
     fn group(&self) -> CompletionGroup {
         let (key, label) = match self.category {
-            Some(acp_thread::CommandCategory::Native) => ("commands", "Commands"),
-            Some(acp_thread::CommandCategory::Mcp) => ("mcp-commands", "MCP Server Commands"),
-            None => ("acp-commands", "Commands"),
+            Some(acp_thread::CommandCategory::Native) => {
+                ("commands", t!("agent_ui.completion_provider.commands"))
+            }
+            Some(acp_thread::CommandCategory::Mcp) => (
+                "mcp-commands",
+                t!("agent_ui.completion_provider.mcp_commands"),
+            ),
+            None => ("acp-commands", t!("agent_ui.completion_provider.commands")),
         };
         CompletionGroup {
             key: key.into(),
-            label: Some(label.into()),
+            label: Some(label.into_owned().into()),
         }
     }
 }
@@ -885,7 +893,7 @@ impl PromptCompletionProvider {
             SlashCompletionCandidate::Skill(skill) => Completion {
                 group: show_section_headers.then(|| CompletionGroup {
                     key: "skills".into(),
-                    label: Some("Skills".into()),
+                    label: Some(t!("agent_ui.completion_provider.skills_group").into_owned().into()),
                 }),
                 ..Self::completion_for_skill(skill, source_range, message_editor, cx)
             },
@@ -926,7 +934,7 @@ impl PromptCompletionProvider {
             SlashCompletionCandidate::LocalCommand(command) => {
                 let group = show_section_headers.then(|| CompletionGroup {
                     key: "local-commands".into(),
-                    label: Some("Actions".into()),
+                    label: Some(t!("agent_ui.completion_provider.actions_group").into_owned().into()),
                 });
 
                 Completion {

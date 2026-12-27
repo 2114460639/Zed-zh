@@ -297,7 +297,7 @@ fn render_add_host_input(cx: &mut Context<SettingsWindow>) -> AnyElement {
     let settings_window = cx.entity().downgrade();
 
     SettingsInputField::new("sandbox-host-new")
-        .with_placeholder("Add domain (e.g. github.com or *.npmjs.org)…")
+        .with_placeholder(t!("settings_ui.sandbox_settings.add_host_placeholder"))
         .tab_index(0)
         .with_buffer_font()
         .display_clear_button()
@@ -373,7 +373,7 @@ fn render_add_path_input(cx: &mut Context<SettingsWindow>) -> AnyElement {
     let settings_window = cx.entity().downgrade();
 
     SettingsInputField::new("sandbox-path-new")
-        .with_placeholder("Add an absolute path (e.g. /path/to/directory)…")
+        .with_placeholder(t!("settings_ui.sandbox_settings.add_path_placeholder"))
         .tab_index(0)
         .with_buffer_font()
         .display_clear_button()

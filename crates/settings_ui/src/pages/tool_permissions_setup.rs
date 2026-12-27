@@ -19,63 +19,63 @@ use crate::{SettingsWindow, components::SettingsInputField};
 const TOOLS: &[ToolInfo] = &[
     ToolInfo {
         id: "terminal",
-        name: "Terminal",
-        description: "Commands executed in the terminal",
-        regex_explanation: "Patterns are matched against each command in the input. Commands chained with &&, ||, ;, or pipes are split and checked individually.",
+        name: "settings_ui.tool_permissions_setup.tool_terminal_name",
+        description: "settings_ui.tool_permissions_setup.tool_terminal_description",
+        regex_explanation: "settings_ui.tool_permissions_setup.tool_terminal_regex",
     },
     ToolInfo {
         id: "edit_file",
-        name: "Edit File",
-        description: "File editing operations",
-        regex_explanation: "Patterns are matched against the file path being edited.",
+        name: "settings_ui.tool_permissions_setup.tool_edit_file_name",
+        description: "settings_ui.tool_permissions_setup.tool_edit_file_description",
+        regex_explanation: "settings_ui.tool_permissions_setup.tool_edit_file_regex",
     },
     ToolInfo {
         id: "write_file",
-        name: "Write File",
-        description: "File creation and overwrite operations",
-        regex_explanation: "Patterns are matched against the file path being written.",
+        name: "settings_ui.tool_permissions_setup.tool_write_file_name",
+        description: "settings_ui.tool_permissions_setup.tool_write_file_description",
+        regex_explanation: "settings_ui.tool_permissions_setup.tool_write_file_regex",
     },
     ToolInfo {
         id: "delete_path",
-        name: "Delete Path",
-        description: "File and directory deletion",
-        regex_explanation: "Patterns are matched against the path being deleted.",
+        name: "settings_ui.tool_permissions_setup.tool_delete_path_name",
+        description: "settings_ui.tool_permissions_setup.tool_delete_path_description",
+        regex_explanation: "settings_ui.tool_permissions_setup.tool_delete_path_regex",
     },
     ToolInfo {
         id: "copy_path",
-        name: "Copy Path",
-        description: "File and directory copying",
-        regex_explanation: "Patterns are matched independently against the source path and the destination path. Enter either path below to test.",
+        name: "settings_ui.tool_permissions_setup.tool_copy_path_name",
+        description: "settings_ui.tool_permissions_setup.tool_copy_path_description",
+        regex_explanation: "settings_ui.tool_permissions_setup.tool_copy_path_regex",
     },
     ToolInfo {
         id: "move_path",
-        name: "Move Path",
-        description: "File and directory moves/renames",
-        regex_explanation: "Patterns are matched independently against the source path and the destination path. Enter either path below to test.",
+        name: "settings_ui.tool_permissions_setup.tool_move_path_name",
+        description: "settings_ui.tool_permissions_setup.tool_move_path_description",
+        regex_explanation: "settings_ui.tool_permissions_setup.tool_move_path_regex",
     },
     ToolInfo {
         id: "create_directory",
-        name: "Create Directory",
-        description: "Directory creation",
-        regex_explanation: "Patterns are matched against the directory path being created.",
+        name: "settings_ui.tool_permissions_setup.tool_create_directory_name",
+        description: "settings_ui.tool_permissions_setup.tool_create_directory_description",
+        regex_explanation: "settings_ui.tool_permissions_setup.tool_create_directory_regex",
     },
     ToolInfo {
         id: "fetch",
-        name: "Fetch",
-        description: "HTTP requests to URLs",
-        regex_explanation: "Patterns are matched against the URL being fetched.",
+        name: "settings_ui.tool_permissions_setup.tool_fetch_name",
+        description: "settings_ui.tool_permissions_setup.tool_fetch_description",
+        regex_explanation: "settings_ui.tool_permissions_setup.tool_fetch_regex",
     },
     ToolInfo {
         id: "search_web",
-        name: "Web Search",
-        description: "Web search queries",
-        regex_explanation: "Patterns are matched against the search query.",
+        name: "settings_ui.tool_permissions_setup.tool_search_web_name",
+        description: "settings_ui.tool_permissions_setup.tool_search_web_description",
+        regex_explanation: "settings_ui.tool_permissions_setup.tool_search_web_regex",
     },
     ToolInfo {
         id: "skill",
-        name: "Skill",
-        description: "Loading agent skill instructions",
-        regex_explanation: "Patterns are matched against the absolute path to the skill's SKILL.md file.",
+        name: "settings_ui.tool_permissions_setup.tool_skill_name",
+        description: "settings_ui.tool_permissions_setup.tool_skill_description",
+        regex_explanation: "settings_ui.tool_permissions_setup.tool_skill_regex",
     },
 ];
 
@@ -259,7 +259,7 @@ fn render_tool_list_item(
             v_flex()
                 .w_full()
                 .min_w_0()
-                .child(h_flex().gap_1().child(Label::new(tool.name)).when_some(
+                .child(h_flex().gap_1().child(Label::new(t!(tool.name))).when_some(
                     rule_summary,
                     |this, summary| {
                         this.child(
@@ -270,13 +270,13 @@ fn render_tool_list_item(
                     },
                 ))
                 .child(
-                    Label::new(tool.description)
+                    Label::new(t!(tool.description))
                         .size(LabelSize::Small)
                         .color(Color::Muted),
                 ),
         )
         .child({
-            let tool_name = tool.name;
+            let tool_name: SharedString = t!(tool.name).into_owned().into();
             Button::new(
                 format!("configure-{}", tool.id),
                 t!("settings_ui.tool_permissions_setup.configure"),
@@ -291,7 +291,7 @@ fn render_tool_list_item(
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.push_dynamic_sub_page(
-                    tool_name,
+                    tool_name.clone(),
                     t!("settings_ui.tool_permissions_setup.tool_permissions"),
                     None,
                     true,
@@ -333,7 +333,7 @@ pub(crate) fn render_tool_config_page(
     let rules = get_tool_rules(tool.id, cx);
     let page_title = t!(
         "settings_ui.tool_permissions_setup.tool_page_title",
-        name = tool.name
+        name = t!(tool.name)
     );
     let scroll_step = px(80.);
 
@@ -367,7 +367,7 @@ pub(crate) fn render_tool_config_page(
                 .min_w_0()
                 .child(Label::new(page_title).size(LabelSize::Large))
                 .child(
-                    Label::new(tool.regex_explanation)
+                    Label::new(t!(tool.regex_explanation))
                         .size(LabelSize::Small)
                         .color(Color::Muted),
                 ),
@@ -1092,7 +1092,7 @@ fn render_add_pattern_input(
     let settings_window = cx.entity().downgrade();
 
     SettingsInputField::new(input_id)
-        .with_placeholder("Add regex pattern…")
+        .with_placeholder(t!("settings_ui.tool_permissions_setup.add_pattern_placeholder"))
         .tab_index(0)
         .with_buffer_font()
         .display_clear_button()
@@ -1124,7 +1124,7 @@ fn render_add_pattern_input(
 }
 
 fn render_global_default_mode_section(current_mode: ToolPermissionMode) -> AnyElement {
-    let mode_label = current_mode.to_string();
+    let mode_label = mode_display_label(current_mode);
 
     h_flex()
         .my_4()

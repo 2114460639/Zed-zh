@@ -5895,7 +5895,10 @@ impl ThreadView {
             div()
                 .debug_selector(|| "discard-protected-draft".into())
                 .child(
-                    Button::new("discard-protected-draft", "Discard draft")
+                    Button::new(
+                        "discard-protected-draft",
+                        t!("agent_ui.thread_view.discard_draft"),
+                    )
                         .label_size(LabelSize::Small)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this._draft_resolve_task.take();
@@ -10795,7 +10798,7 @@ impl ThreadView {
                                                 div()
                                                     .id(("paused-tool-call", entry_ix))
                                                     .pr_0p5()
-                                                    .tooltip(Tooltip::text("Paused"))
+                                                    .tooltip(Tooltip::text(t!("agent_ui.thread_view.paused")))
                                                     .child(
                                                         Icon::new(IconName::DebugPause)
                                                             .color(Color::Muted)
@@ -10813,7 +10816,7 @@ impl ThreadView {
                                             )
                                             .icon_size(IconSize::Small)
                                             .icon_color(Color::Error)
-                                            .tooltip(Tooltip::text("Stop Tool Call"))
+                                            .tooltip(Tooltip::text(t!("agent_ui.thread_view.stop_tool_call")))
                                             .on_click(cx.listener(
                                                 move |this, _, _window, cx| {
                                                     this.cancel_tool_call(
@@ -12397,7 +12400,7 @@ impl ThreadView {
                             )
                             .when(file.hunks.is_empty(), |this| {
                                 this.child(
-                                    Label::new("No text preview available")
+                                    Label::new(t!("agent_ui.thread_view.no_text_preview"))
                                         .size(LabelSize::XSmall)
                                         .color(Color::Muted),
                                 )
@@ -12424,7 +12427,7 @@ impl ThreadView {
                         render.files.is_empty() && render.fallback.is_none(),
                         |this| {
                             this.p_2().child(
-                                Label::new("No text preview available")
+                                Label::new(t!("agent_ui.thread_view.no_text_preview"))
                                     .size(LabelSize::XSmall)
                                     .color(Color::Muted),
                             )

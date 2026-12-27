@@ -22,6 +22,7 @@ use terminal_view::TerminalView;
 use theme_settings::ThemeSettings;
 use ui::{Context, TextSize};
 use workspace::Workspace;
+use zed_i18n::t;
 
 use crate::message_editor::{MessageEditor, MessageEditorEvent, SharedSessionCapabilities};
 
@@ -344,7 +345,7 @@ impl EntryViewState {
                             self.thread_store.clone(),
                             self.session_capabilities.clone(),
                             self.agent_id.clone(),
-                            "Edit message － @ to include context",
+                            &t!("agent_ui.entry_view_state.edit_message_placeholder"),
                             editor::EditorMode::AutoHeight {
                                 min_lines: 1,
                                 max_lines: None,

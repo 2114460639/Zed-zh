@@ -80,6 +80,7 @@ use super::config_options::ConfigOptionsView;
 use super::entry_view_state::EntryViewState;
 use crate::ModeSelector;
 use crate::ModelSelectorPopover;
+use zed_i18n::t;
 use crate::agent_connection_store::{
     AgentConnectedState, AgentConnectionEntry, AgentConnectionEntryEvent, AgentConnectionStore,
 };
@@ -3007,7 +3008,7 @@ impl ConversationView {
                     .map(|this| {
                         if show_fallback_description {
                             this.child(
-                                Label::new("Choose one of the following authentication options:")
+                                Label::new(t!("agent_ui.conversation_view.auth_options_prompt"))
                                     .size(LabelSize::Small)
                                     .color(Color::Muted),
                             )
@@ -3393,10 +3394,13 @@ impl ConversationView {
         div()
             .debug_selector(|| "copy-saved-agent-input".into())
             .child(
-                Button::new("copy-saved-agent-input", "Copy Saved Input")
-                    .tooltip(Tooltip::text(
-                        "Copy the original content and receipt evidence as JSON",
-                    ))
+                Button::new(
+                    "copy-saved-agent-input",
+                    t!("agent_ui.conversation_view.copy_saved_input"),
+                )
+                    .tooltip(Tooltip::text(t!(
+                        "agent_ui.conversation_view.copy_saved_input_tooltip"
+                    )))
                     .on_click(cx.listener(|this, _, window, cx| {
                         match ThreadRecovery::to_json(
                             this.root_session_id.as_ref(),
@@ -3432,23 +3436,40 @@ impl ConversationView {
             } => {
                 return self.render_unsupported(path, current_version, minimum_version, window, cx);
             }
-            LoadError::FailedToInstall(msg) => ("Failed to Install", msg.to_string()),
+            LoadError::FailedToInstall(msg) => (
+                t!("agent_ui.conversation_view.failed_to_install").into_owned(),
+                msg.to_string(),
+            ),
             LoadError::Exited { status, stderr } => {
-                let mut message = format!("Server exited with status {status}");
+                let mut message = t!(
+                    "agent_ui.conversation_view.server_exited_with_status",
+                    status = status
+                );
                 if let Some(stderr) = stderr {
                     message.push_str("\n");
                     message.push_str(stderr);
                 };
-                ("Failed to Launch", message)
+                (
+                    t!("agent_ui.conversation_view.failed_to_launch").into_owned(),
+                    message,
+                )
             }
-            LoadError::Other(msg) => ("Failed to Launch", msg.to_string()),
+            LoadError::Other(msg) => (
+                t!("agent_ui.conversation_view.failed_to_launch").into_owned(),
+                msg.to_string(),
+            ),
         };
 
         let action_slot = h_flex()
             .gap_1()
             .child(
-                Button::new("retry-agent-launch", "Retry")
-                    .tooltip(Tooltip::text("Try to restart the agent"))
+                Button::new(
+                    "retry-agent-launch",
+                    t!("agent_ui.conversation_view.retry"),
+                )
+                    .tooltip(Tooltip::text(t!(
+                        "agent_ui.conversation_view.retry_agent_launch_tooltip"
+                    )))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.retry_connection(window, cx);
                     })),
@@ -3474,16 +3495,21 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (heading_label, description_label) = (
-            format!("Upgrade {} to work with Zed", self.agent.agent_id()),
+            t!(
+                "agent_ui.conversation_view.upgrade_agent",
+                agent = self.agent.agent_id()
+            ),
             if version.is_empty() {
-                format!(
-                    "Currently using {}, which does not report a valid --version",
-                    path,
+                t!(
+                    "agent_ui.conversation_view.current_version_unknown",
+                    path = path
                 )
             } else {
-                format!(
-                    "Currently using {}, which is only version {} (need at least {minimum_version})",
-                    path, version
+                t!(
+                    "agent_ui.conversation_view.current_version_too_old",
+                    path = path,
+                    version = version,
+                    minimum_version = minimum_version
                 )
             },
         );
@@ -4015,17 +4041,20 @@ fn native_available_skills(
 
 fn placeholder_text(agent_name: &str, has_commands: bool) -> String {
     if agent_name == agent::ZED_AGENT_ID.as_ref() {
-        format!(
-            "Message the {}, @ to include context, / for commands",
-            agent_name
+        t!(
+            "agent_ui.conversation_view.placeholder_with_commands",
+            agent = agent_name
         )
     } else if has_commands {
-        format!(
-            "Message {} — @ to include context, / for commands",
-            agent_name
+        t!(
+            "agent_ui.conversation_view.placeholder_other_with_commands",
+            agent = agent_name
         )
     } else {
-        format!("Message {} — @ to include context", agent_name)
+        t!(
+            "agent_ui.conversation_view.placeholder_other",
+            agent = agent_name
+        )
     }
 }
 
@@ -4154,7 +4183,7 @@ impl Render for ConversationView {
                         .flex_wrap()
                         .when(unconfirmed, |this| this.child(
                             div().debug_selector(|| "saved-input-outcome-unknown".into())
-                                .child(Label::new("Some messages were not confirmed. The agent may already have acted on them. Zed has not sent them again.").size(LabelSize::Small))
+                                .child(Label::new(t!("agent_ui.conversation_view.unconfirmed_submissions")).size(LabelSize::Small))
                         ))
                         .child(self.copy_saved_input_button(cx))
                         .when(
@@ -4165,8 +4194,13 @@ impl Render for ConversationView {
                                     div()
                                         .debug_selector(|| "discard-saved-agent-submissions".into())
                                         .child(
-                                            Button::new("discard-saved-agent-submissions", "Discard Saved Submissions")
-                                                .tooltip(Tooltip::text("Discard local copies only; does not cancel agent work"))
+                                            Button::new(
+                                                "discard-saved-agent-submissions",
+                                                t!("agent_ui.conversation_view.discard_saved_submissions"),
+                                            )
+                                                .tooltip(Tooltip::text(t!(
+                                                    "agent_ui.conversation_view.discard_saved_submissions_tooltip"
+                                                )))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.saved_submissions.clear();
                                                     if let Some(recovery) = &mut this.recovery {
