@@ -3,7 +3,7 @@
 > 只追加、不修改历史。可用 `grep "^## \[" docs/wiki/log.md | tail -5` 看最近记录。
 > 前缀格式：`## [YYYY-MM-DD] <init|feat|fix|query|lint|chore> | <简述>`
 
-## [2026-12-28] feat | 发布 v1.1.0：新增 Windows 绿色版（zip）与 Linux 发布构建；编辑预测菜单移除 Sign In / Learn More / View Docs 与 Zeta 推广文案，提供方列表新增「关闭」（`edit_predictions.provider = "none"`，设置页与状态栏菜单同步，补 `provider_none` 中英文案）；发布产物改用 `--release` + `.cargo/bundle-config.toml`（opt-level z、thin LTO、`--icf=safe`）并 strip，Linux tar.gz 102 MB（`zed-editor` 264 MB + `zed` 2.9 MB），Windows zip 约 70-80 MB；README/RELEASE_NOTES 同步
+## [2026-12-28] feat | 发布 v1.1.0：新增 Windows 绿色版（zip）与 Linux 发布构建；编辑预测菜单移除 Sign In / Learn More / View Docs 与 Zeta 推广文案，提供方列表新增「关闭」（`edit_predictions.provider = "none"`，设置页与状态栏菜单同步，补 `provider_none` 中英文案）；发布产物改用 `--release` + `.cargo/bundle-config.toml`（opt-level z、thin LTO、`--icf=safe`）并 strip，Linux tar.gz 102 MB（`zed-editor` 264 MB + `zed` 2.9 MB），Windows zip 138 MB（zed.exe 411 MB + cli.exe 3.4 MB）；README/RELEASE_NOTES 同步
 
 ## [2026-12-28] feat | 支持 Windows 交叉编译（WSL/Linux 主机 + cargo-xwin）：`crates/zed/build.rs` 按 `CARGO_CFG_TARGET_OS` 判断 Windows 链接参数/资源（ConPTY 仅 Windows host 下载）、`/pdbpagesize:8192` 解决 release-fast 全量调试信息 PDB 超 4 GiB、rpath 仅在目标为 Linux 时添加；`windows_resources` 与 `embed-resource` 改为通用依赖、去掉 `#![cfg(target_os = "windows")]`；`crates/cli` 同样按目标 OS 编译资源。依赖 `GPUI_SHADERS_DIR`（gpui release `shaders-d3d11-db270063d381` 预编译着色器）与 livekit `jsep.h` 的 `class PeerContext;`→`struct PeerContext;` 补丁（MSVC 名字修饰）。产物 `zed.exe`（438 MB）与 `cli.exe`（3.6 MB）已在 Windows 11 实测启动、中文界面与菜单栏正常；打包 `zed-zh-windows-x86_64.zip`（143 MB）
 
