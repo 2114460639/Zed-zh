@@ -9,6 +9,8 @@ status: active
 
 # 汉化 fork 同步 upstream 的合并模式与特性保留清单
 
+> **继承说明（2026-12-28）**：本页继承自 [ReachForStar/zed-ZH_CN](https://github.com/ReachForStar/zed-ZH_CN)，其中 remote 名称（`fork`=ReachForStar/zed-ZH_CN）、git-proxy 与周期性合并流程针对原仓库；Zed-zh 为单提交快照 + 定制提交，`origin`=2114460639/Zed-zh，`upstream` 仅用于参考，不向上游推送。合并上游时可参考本页的冲突消解经验。
+
 ## 定义
 
 本仓库是 zed-industries/zed 的简体中文汉化 fork（remote：`fork`=ReachForStar/zed-ZH_CN，`upstream`=zed-industries/zed）。周期性把 upstream/main 合并进本仓库 main，同时保留 fork 自有功能。

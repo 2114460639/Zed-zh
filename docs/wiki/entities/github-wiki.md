@@ -9,6 +9,8 @@ status: active
 
 # GitHub Wiki（对外文档页）
 
+> **继承说明（2026-12-28）**：本页继承自 [ReachForStar/zed-ZH_CN](https://github.com/ReachForStar/zed-ZH_CN)，描述原仓库的 GitHub Wiki；Zed-zh 的 Wiki 尚未创建（`Zed-zh.wiki.git` 不存在），对外说明以根目录 `README.md` 为准。
+
 ## 定义
 
 `ReachForStar/zed-ZH_CN` 的 GitHub Wiki 是对外说明的第二入口（第一入口是根目录 `README.md`）。2026-11-29 从单页 `Home.md` 扩为首页 + 四个主题页 + 侧边导航，内容均取自本仓 README 与 `docs/wiki` 已验证事实，不引入内部实现细节。

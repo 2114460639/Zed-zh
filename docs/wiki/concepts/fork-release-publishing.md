@@ -9,6 +9,8 @@ status: active
 
 # fork 发布 release 的流程与版本号策略
 
+> **继承说明（2026-12-28）**：本页继承自 [ReachForStar/zed-ZH_CN](https://github.com/ReachForStar/zed-ZH_CN)，描述原仓库的 CI 发布流程（`release.yml` 三平台安装包、`scripts/sync-upstream-version.py`、git-proxy 等），**不适用于 Zed-zh**。Zed-zh 当前的发布产物与构建方式见根目录 `README.md`。
+
 ## 定义
 
 本 fork 通过推送 `v*` 标签发布汉化版安装包，由仓库内精简版 `.github/workflows/release.yml` 完成三平台构建并创建 GitHub Release。

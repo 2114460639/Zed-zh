@@ -1,3 +1,40 @@
+# Zed-zh 发布说明
+
+## v1.0.0
+
+首个版本：基于 [ReachForStar/zed-ZH_CN](https://github.com/ReachForStar/zed-ZH_CN)（Zed 1.33.0）的简体中文离线定制版。
+
+### 本版定制
+
+- **界面**：顶部菜单栏常驻、标题栏单行布局、侧边栏顶部「开始新对话」按钮、项目组 `+` 按钮常显、终端停靠到右侧栏下方、无打开文件时 AI 面板自动拓宽。
+- **去除联网依赖**：移除登录 / 账号体系、遥测与自动更新（含「检查更新」「发行说明」菜单）、外部链接与反馈入口、ACP 注册表刷新、扩展市场（改为纯本地导入扩展）。
+- **AI**：新增 `agent.auto_save_edits` 设置（AI 改完文件自动保存）、重写自动压缩提示词、支持 OpenAI 兼容接口（可自定义模型配置）。
+- **主题**：新增 `Trae Dark` 暗色主题。
+
+### 下载
+
+- `zed-zh-v1.0.0-linux-x86_64.tar.gz`：Linux x86_64 可执行文件（`zed-editor` 与 `zed` CLI），解压后运行 `./zed-editor`。
+- 源码：本仓库 `main` 分支（tag `v1.0.0`）。
+
+### 说明
+
+- 模型 API Key 请配置在 `~/.config/zed/settings.json` 的 `language_models.openai_compatible` 中，不要提交到仓库。
+- 本版本为未签名构建，仅用于内网 / 离线环境。
+
+### 后续提交（`main` 分支，尚未发布新版本包）
+
+- 总指挥（`orchestrator`）agent profile、自定义指令与子智能体树（左侧会话列表，可展开/折叠）。
+- 后台子智能体（`spawn_agent` 默认 `background: true`，完成时通知父线程）与独立 git worktree 隔离（`agent.subagent_worktree_isolation`）。
+- `agent.auto_keep_edits`：回合结束时自动保留 AI 文件修改。
+- 补全 @ 菜单、输入框占位符、工具权限页、子智能体卡片等汉化。
+- Windows 交叉编译支持（`cargo xwin`）。
+
+---
+
+# 上游汉化分支（ReachForStar/zed-ZH_CN）v1.33.0 发布说明
+
+> 以下内容继承自汉化分支，描述其 1.33.0 版本；其中三平台安装包与自动更新相关说明不适用于 Zed-zh。
+
 本版本发布为 **v1.33.0**，版本号与上游最新正式 release（`v1.33.0`）相同；上游 `main` 的开发号已到 `1.35.0`。代码基线为 upstream/main 的 `ea378e1a69`，相比上次发布（`v1.32.0`，基线 `1ca4abb38f`）覆盖 76 个上游提交、414 个文件变更。
 
 ### Zed 上游更新（1.32.0 之后）
