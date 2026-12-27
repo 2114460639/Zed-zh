@@ -16,13 +16,13 @@
 
 ### 构建
 
-- 发布产物改用 `--release` + `.cargo/bundle-config.toml`（`opt-level = "z"`、thin LTO、`--icf=safe`）并 strip 调试信息，体积明显减小（Linux tar.gz 约 102 MB，Windows zip 约 70-80 MB）。
+- 发布产物改用 `--release` + `.cargo/bundle-config.toml`（`opt-level = "z"`、thin LTO、`--icf=safe`）并 strip 调试信息，体积明显减小（Linux tar.gz 约 102 MB，Windows zip 约 138 MB）。
 - Linux 版：`zed-zh-linux-x86_64.tar.gz`（含 `zed-editor` 与 `zed` CLI）。
 - Windows 版：`zed-zh-windows-x86_64.zip`（绿色版，含 `zed.exe` 与 `cli.exe`）。
 
 ### 说明
 
-- 模型 API Key 通过环境变量（如 `SENSENOVA_API_KEY`）或界面「配置提供方」注入，不要提交到仓库。
+- 模型 API Key 通过环境变量（如 `OPENAI_API_KEY`）或界面「配置提供方」注入，不要提交到仓库。
 - 未签名构建：Windows SmartScreen 提示未知发布者时点「更多信息 → 仍要运行」。
 
 ## v1.0.0
@@ -46,7 +46,7 @@
 - 模型 API Key 请配置在 `~/.config/zed/settings.json` 的 `language_models.openai_compatible` 中，不要提交到仓库。
 - 本版本为未签名构建，仅用于内网 / 离线环境。
 
-### 后续提交（`main` 分支，尚未发布新版本包）
+### 后续提交（已包含在 v1.1.0）
 
 - 总指挥（`orchestrator`）agent profile、自定义指令与子智能体树（左侧会话列表，可展开/折叠）。
 - 后台子智能体（`spawn_agent` 默认 `background: true`，完成时通知父线程）与独立 git worktree 隔离（`agent.subagent_worktree_isolation`）。
