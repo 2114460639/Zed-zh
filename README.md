@@ -42,7 +42,7 @@ Zed 的简体中文定制分支，面向**内网 / 离线环境**的 AI IDE。�
 | 平台 | 产物 | 说明 |
 | --- | --- | --- |
 | Linux x86_64 | `zed-zh-v1.0.0-linux-x86_64.tar.gz` | 含 `zed-editor` 与 `zed` CLI，解压后运行 `./zed-editor`，或把 `zed` 放入 `PATH` |
-| Windows x86_64 | 交叉编译中 | 构建完成后补充 zip 产物说明；也可按下文「Windows 交叉编译」自行构建 |
+| Windows x86_64 | `zed-zh-windows-x86_64.zip`（待发布） | 含 `zed.exe` 与 `cli.exe`，解压后运行 `zed.exe`；也可按下文「Windows 交叉编译」自行构建 |
 
 > v1.0.0 是首个发布版本，包含界面、离线化、AI 基础定制与 `Trae Dark` 主题；`main` 分支后续新增的总指挥、子智能体树、后台子智能体、worktree 隔离与 `agent.auto_keep_edits` 需从源码构建（或等待下一个发布版本）。
 
@@ -118,7 +118,23 @@ llvm-objcopy --strip-debug --discard-all target/release-fast/cli ~/bin/zed
 rustup target add x86_64-pc-windows-msvc
 cargo install cargo-xwin --locked
 sudo apt install clang lld llvm
-cargo xwin build --profile release-fast --target x86_64-pc-windows-msvc -p zed -p cli
+
+# D3D11 着色器需用 Windows 的 fxc.exe 预编译；交叉编译时从 gpui 仓库下载对应摘要的预编译产物
+mkdir -p ~/gpui-shaders-d3d11 && cd ~/gpui-shaders-d3d11
+gh release download shaders-d3d11-db270063d381 --repo zed-industries/gpui --pattern "gpui-shaders-windows-d3d11.tar.gz*"
+tar -xzf gpui-shaders-windows-d3d11.tar.gz
+
+cd ~/zed
+GPUI_SHADERS_DIR=$HOME/gpui-shaders-d3d11 cargo xwin build --profile release-fast --target x86_64-pc-windows-msvc -p zed -p cli
+```
+
+`GPUI_SHADERS_DIR` 的摘要需与 `gpui_renderer_d3d11` 的 `src/shaders.hlsl` 一致；不一致时构建脚本会报出期望的摘要，按提示到 [zed-industries/gpui releases](https://github.com/zed-industries/gpui/releases) 找 `shaders-d3d11-<摘要前 12 位>` 的产物。
+
+若链接时报 `livekit_ffi::NativeCreateSdpObserver` 等符号未定义，是 `livekit-rust-sdks` 的 `webrtc-sys/include/livekit/jsep.h` 把 `PeerContext` 前向声明为 `class`（cxxbridge 生成的是 `struct`，MSVC 名字修饰不同）导致的，改成 `struct PeerContext;` 后重新构建：
+
+```bash
+sed -i 's/^class PeerContext;/struct PeerContext;/' ~/.cargo/git/checkouts/livekit-rust-sdks-*/fbda05e/webrtc-sys/include/livekit/jsep.h
+rm -rf target/x86_64-pc-windows-msvc/release-fast/build/webrtc-sys*
 ```
 
 产物为 `target/x86_64-pc-windows-msvc/release-fast/zed.exe` 与 `cli.exe`。交叉编译时不会自动下载 ConPTY（`conpty.dll` / `OpenConsole.exe`）；Windows 11 自带 ConPTY，Windows 10 如需完整终端支持，请把这两个文件放到 `zed.exe` 同目录。

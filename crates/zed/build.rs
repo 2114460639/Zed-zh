@@ -3,8 +3,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
-    #[cfg(target_os = "linux")]
-    {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+
+    if target_os == "linux" {
         // Add rpaths for libraries that webrtc-sys dlopens at runtime.
         // This is mostly required for hosts with non-standard SO installation
         // locations such as NixOS.
@@ -81,29 +83,34 @@ fn main() {
         }
     }
 
-    if cfg!(windows) {
-        if cfg!(target_env = "msvc") {
+    if target_os == "windows" {
+        if target_env == "msvc" {
             // todo(windows): This is to avoid stack overflow. Remove it when solved.
             println!("cargo:rustc-link-arg=/stack:{}", 8 * 1024 * 1024);
             println!("cargo:rustc-link-arg=/DELAYLOAD:windowsperformancerecordercontrol");
             println!("cargo:rustc-link-lib=delayimp");
+            // release-fast builds with full debug info; the default 4 KiB PDB page
+            // size overflows lld-link's 4 GiB output limit.
+            println!("cargo:rustc-link-arg=/pdbpagesize:8192");
         }
 
         let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
-        if matches!(target_arch.as_str(), "x86_64" | "aarch64")
-            && let Err(error) = install_conpty(&target_arch)
-        {
-            println!("cargo::warning=Failed to install ConPTY: {error}");
+        if matches!(target_arch.as_str(), "x86_64" | "aarch64") {
+            #[cfg(windows)]
+            if let Err(error) = install_conpty(&target_arch) {
+                println!("cargo::warning=Failed to install ConPTY: {error}");
+            }
+            #[cfg(not(windows))]
+            println!(
+                "cargo::warning=Skipping ConPTY install when cross-compiling; copy conpty.dll and OpenConsole.exe beside zed.exe if needed"
+            );
         }
 
         println!("cargo:rerun-if-env-changed=RELEASE_CHANNEL");
         println!("cargo:rerun-if-env-changed=GITHUB_RUN_NUMBER");
 
-        #[cfg(windows)]
-        {
-            windows_resources::compile(windows_resources::Target::Zed)
-                .expect("failed to compile Windows resources");
-        }
+        windows_resources::compile(windows_resources::Target::Zed)
+            .expect("failed to compile Windows resources");
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -153,9 +160,11 @@ fn prepare_app_icon_x11() {
     println!("cargo:rerun-if-changed={}", icon_path().to_string_lossy());
 }
 
+#[cfg(windows)]
 const CONPTY_URL: &str = "https://github.com/microsoft/terminal/releases/download/v1.25.3131.0/Microsoft.Windows.Console.ConPTY.1.25.261109001.nupkg";
 
 /// Places the ConPTY package's `conpty.dll` and `OpenConsole.exe` hosts beside the binaries.
+#[cfg(windows)]
 fn install_conpty(target_arch: &str) -> Result<(), String> {
     let out_dir =
         PathBuf::from(std::env::var("OUT_DIR").map_err(|error| format!("OUT_DIR: {error}"))?);
@@ -226,6 +235,7 @@ fn install_conpty(target_arch: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(windows)]
 fn run(command: &mut Command) -> Result<(), String> {
     let program = command.get_program().to_string_lossy().into_owned();
     let output = command
@@ -240,6 +250,7 @@ fn run(command: &mut Command) -> Result<(), String> {
     Err(format!("{program} failed ({}): {stderr}", output.status))
 }
 
+#[cfg(windows)]
 fn copy_file(source: &Path, destination: &Path) -> Result<(), String> {
     std::fs::copy(source, destination)
         .map(|_| ())

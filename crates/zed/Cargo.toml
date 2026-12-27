@@ -240,9 +240,6 @@ nix = { workspace = true, features = ["user"] }
 etw_tracing.workspace = true
 windows = { workspace = true, features = ["Win32_System_Console", "Win32_System_Pipes"] }
 
-[target.'cfg(target_os = "windows")'.build-dependencies]
-windows_resources.workspace = true
-
 [target.'cfg(target_os = "linux")'.dependencies]
 sandbox_linux.workspace = true
 
@@ -257,6 +254,9 @@ image.workspace = true
 
 [target.'cfg(target_os = "linux")'.build-dependencies]
 pkg-config = "0.3.22"
+
+[build-dependencies]
+windows_resources.workspace = true
 
 [dev-dependencies]
 activity_indicator = { workspace = true, features = ["test-support"] }
