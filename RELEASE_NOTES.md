@@ -1,5 +1,30 @@
 # Zed-zh 发布说明
 
+## v1.1.0
+
+在 v1.0.0 基础上的功能与修复版本，新增 Windows 绿色版。
+
+### 新增
+
+- **总指挥（orchestrator）**：内置 `总指挥` agent profile 与自定义指令（`agent.profiles.<id>.instructions`），自动判断是否派发子智能体；左侧会话列表当前对话下方显示子智能体树（可展开/折叠、点击打开、可停止）。
+- **后台子智能体**：`spawn_agent` 默认 `background: true`，立即返回 `session_id`，父线程继续工作；子智能体完成时发送 `[子智能体完成通知]` 并唤醒父线程；需要同步等待时传 `background: false`。
+- **独立 git worktree 隔离**：每个新子智能体在独立 git worktree（分支 `zed-subagent-<slug>-<8hex>`）中工作，完成时自动提交并尝试合并回主工作区，冲突时中止合并并在通知中给出 worktree 路径、分支与冲突文件；`agent.subagent_worktree_isolation`（默认 `true`）可关闭。
+- **`agent.auto_keep_edits`**（默认 `true`）：回合结束时自动保留 AI 的文件修改，不再弹出「全部拒绝 / 全部保留」审核卡片。
+- **Windows 版（绿色版）**：交叉编译（`cargo xwin`）产出 `zed.exe` 与 `cli.exe`，zip 解压即用；已在本机 Windows 11 实测启动、中文界面、D3D11 渲染与 AI 对话。
+- **汉化补全**：@ 菜单、输入框占位符、工具权限页、子智能体卡片等。
+- **编辑预测**：提供方列表新增「关闭」（`edit_predictions.provider = "none"`）；移除编辑预测菜单里的「Sign In」「Learn More」「View Docs」与 Zeta 推广文案。
+
+### 构建
+
+- 发布产物改用 `--release` + `.cargo/bundle-config.toml`（`opt-level = "z"`、thin LTO、`--icf=safe`）并 strip 调试信息，体积明显减小（Linux tar.gz 约 102 MB，Windows zip 约 70-80 MB）。
+- Linux 版：`zed-zh-linux-x86_64.tar.gz`（含 `zed-editor` 与 `zed` CLI）。
+- Windows 版：`zed-zh-windows-x86_64.zip`（绿色版，含 `zed.exe` 与 `cli.exe`）。
+
+### 说明
+
+- 模型 API Key 通过环境变量（如 `SENSENOVA_API_KEY`）或界面「配置提供方」注入，不要提交到仓库。
+- 未签名构建：Windows SmartScreen 提示未知发布者时点「更多信息 → 仍要运行」。
+
 ## v1.0.0
 
 首个版本：基于 [ReachForStar/zed-ZH_CN](https://github.com/ReachForStar/zed-ZH_CN)（Zed 1.33.0）的简体中文离线定制版。

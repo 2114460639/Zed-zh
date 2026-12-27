@@ -41,10 +41,10 @@ Zed 的简体中文定制分支，面向**内网 / 离线环境**的 AI IDE。�
 
 | 平台 | 产物 | 说明 |
 | --- | --- | --- |
-| Linux x86_64 | `zed-zh-v1.0.0-linux-x86_64.tar.gz` | 含 `zed-editor` 与 `zed` CLI，解压后运行 `./zed-editor`，或把 `zed` 放入 `PATH` |
-| Windows x86_64 | `zed-zh-windows-x86_64.zip`（待发布） | 含 `zed.exe` 与 `cli.exe`，解压后运行 `zed.exe`；也可按下文「Windows 交叉编译」自行构建 |
+| Linux x86_64 | `zed-zh-linux-x86_64.tar.gz` | 含 `zed-editor` 与 `zed` CLI，解压后运行 `./zed-editor`，或把 `zed` 放入 `PATH` |
+| Windows x86_64 | `zed-zh-windows-x86_64.zip` | 绿色版（免安装）：含 `zed.exe` 与 `cli.exe`，解压后运行 `zed.exe`；也可按下文「Windows 交叉编译」自行构建 |
 
-> v1.0.0 是首个发布版本，包含界面、离线化、AI 基础定制与 `Trae Dark` 主题；`main` 分支后续新增的总指挥、子智能体树、后台子智能体、worktree 隔离与 `agent.auto_keep_edits` 需从源码构建（或等待下一个发布版本）。
+> 发布产物使用 `--release` + `.cargo/bundle-config.toml`（`opt-level = "z"`、thin LTO、`--icf=safe`）构建并 strip 调试信息，体积比日常开发用的 `release-fast` 小很多。Windows 版为绿色版，不提供安装器。
 
 ### 「未签名」是什么意思
 
@@ -110,6 +110,25 @@ cargo build --profile release-fast -p zed -p cli
 ```bash
 llvm-objcopy --strip-unneeded target/release-fast/zed ~/libexec/zed-editor
 llvm-objcopy --strip-debug --discard-all target/release-fast/cli ~/bin/zed
+```
+
+### 发布构建（体积更小）
+
+日常开发用 `release-fast`（编译快，但带完整调试信息，二进制较大）；发布给用户时用 `--release` + `.cargo/bundle-config.toml`（`opt-level = "z"`、thin LTO、`--icf=safe`），再 strip 调试信息：
+
+```bash
+# Linux
+cargo --config .cargo/bundle-config.toml build --release --package cli
+cargo --config .cargo/bundle-config.toml rustc --release --package zed --bin zed -- \
+  -C llvm-args=-addrsig -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--icf=safe
+llvm-objcopy --strip-unneeded target/release/zed ~/libexec/zed-editor
+llvm-objcopy --strip-debug --discard-all target/release/cli ~/bin/zed
+tar -czf zed-zh-linux-x86_64.tar.gz -C ~/libexec zed-editor -C ~/bin zed
+
+# Windows（交叉编译，绿色版 zip）
+GPUI_SHADERS_DIR=$HOME/gpui-shaders-d3d11 cargo xwin --config .cargo/bundle-config.toml \
+  build --release --target x86_64-pc-windows-msvc -p zed -p cli
+cd target/x86_64-pc-windows-msvc/release && zip -9 zed-zh-windows-x86_64.zip zed.exe cli.exe
 ```
 
 ### Windows 交叉编译（WSL / Linux 主机）
