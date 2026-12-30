@@ -3105,7 +3105,7 @@ impl ThreadView {
             }
 
             this.update_in(cx, |this, window, cx| {
-                this.add_to_queue(content, tracked_buffers, window, cx);
+                this.add_or_merge_queued_message(content, tracked_buffers, window, cx);
                 message_editor.update(cx, |message_editor, cx| {
                     message_editor.clear(window, cx);
                 });
@@ -3113,6 +3113,34 @@ impl ThreadView {
             Ok(())
         })
         .detach_and_log_err(cx);
+    }
+
+    /// Queues a message typed while the agent is generating. Follow-ups typed
+    /// during the same turn merge into the pending entry so they are delivered
+    /// together as one steering message.
+    pub fn add_or_merge_queued_message(
+        &mut self,
+        content: Vec<acp_v2::ContentBlock>,
+        tracked_buffers: Vec<Entity<Buffer>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(merged_content) = self
+            .message_queue
+            .merge_into_last(content.clone(), tracked_buffers.clone())
+        {
+            if let Some(id) = self.message_queue.last_id()
+                && let Some(entry) = self.message_queue.entry_by_id(id)
+            {
+                entry.editor.update(cx, |editor, cx| {
+                    editor.set_source_message(merged_content, window, cx);
+                });
+            }
+            self.sync_queue_flag_to_native_thread(cx);
+            cx.notify();
+            return;
+        }
+        self.add_to_queue(content, tracked_buffers, window, cx);
     }
 
     pub fn add_to_queue(
@@ -3155,7 +3183,7 @@ impl ThreadView {
             id,
             content,
             tracked_buffers,
-            steer: false,
+            steer: true,
             editor,
             _subscription: subscription,
         });

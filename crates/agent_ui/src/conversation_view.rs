@@ -6133,7 +6133,7 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
-    async fn test_queued_message_steer_defaults_off_and_toggles(cx: &mut TestAppContext) {
+    async fn test_queued_message_steer_defaults_on_and_toggles(cx: &mut TestAppContext) {
         init_test(cx);
 
         let fs = FakeFs::new(cx.executor());
@@ -6162,25 +6162,30 @@ pub(crate) mod tests {
         });
         cx.run_until_parked();
 
-        // Default: steering is off, so the message waits for end-of-generation
-        // rather than interrupting the agent at the next boundary.
+        // Default: steering is on, so the message interrupts the agent at the
+        // next boundary instead of waiting for end-of-generation.
         active_thread(&conversation_view, cx).read_with(cx, |thread, _cx| {
             assert!(
-                !thread.message_queue.front_wants_steer(),
-                "steering should default off"
+                thread.message_queue.front_wants_steer(),
+                "steering should default on"
             );
         });
 
-        assert!(!native_thread.read_with(cx, |thread, _| thread.end_turn_at_next_boundary()));
+        assert!(native_thread.read_with(cx, |thread, _| thread.end_turn_at_next_boundary()));
         active_thread(&conversation_view, cx).update(cx, |thread, cx| {
             thread.message_queue.toggle_steer(id);
             thread.sync_queue_flag_to_native_thread(cx);
         });
         active_thread(&conversation_view, cx).read_with(cx, |thread, _cx| {
             assert!(
-                thread.message_queue.front_wants_steer(),
-                "steering should be on after toggling"
+                !thread.message_queue.front_wants_steer(),
+                "steering should be off after toggling"
             );
+        });
+        assert!(!native_thread.read_with(cx, |thread, _| thread.end_turn_at_next_boundary()));
+        active_thread(&conversation_view, cx).update(cx, |thread, cx| {
+            thread.message_queue.toggle_steer(id);
+            thread.sync_queue_flag_to_native_thread(cx);
         });
         assert!(native_thread.read_with(cx, |thread, _| thread.end_turn_at_next_boundary()));
         active_thread(&conversation_view, cx).update(cx, |view, cx| {
@@ -6195,6 +6200,50 @@ pub(crate) mod tests {
             assert!(view.message_queue.front_wants_steer());
         });
         assert!(!native_thread.read_with(cx, |thread, _| thread.end_turn_at_next_boundary()));
+    }
+
+    #[gpui::test]
+    async fn test_queued_messages_merge_into_one_entry(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let fs = FakeFs::new(cx.executor());
+        let server = cx.update(|cx| {
+            language_model::LanguageModelRegistry::test(cx);
+            <dyn fs::Fs>::set_global(fs.clone(), cx);
+            let thread_store = cx.new(|cx| ThreadStore::new(cx));
+            NativeAgentServer::new(fs, thread_store)
+        });
+        let (conversation_view, cx) = setup_conversation_view(server, cx).await;
+        add_to_workspace(conversation_view.clone(), cx);
+
+        let merged_text = active_thread(&conversation_view, cx).update_in(cx, |thread, window, cx| {
+            thread.add_or_merge_queued_message(
+                vec![acp_v2::ContentBlock::Text(acp_v2::TextContent::new(
+                    "first".to_string(),
+                ))],
+                vec![],
+                window,
+                cx,
+            );
+            thread.add_or_merge_queued_message(
+                vec![acp_v2::ContentBlock::Text(acp_v2::TextContent::new(
+                    "second".to_string(),
+                ))],
+                vec![],
+                window,
+                cx,
+            );
+            assert_eq!(thread.message_queue.len(), 1);
+            let entry = thread.message_queue.first().expect("merged entry");
+            entry.editor.read(cx).text(cx)
+        });
+        cx.run_until_parked();
+
+        assert_eq!(merged_text, "first\n\nsecond");
+        active_thread(&conversation_view, cx).read_with(cx, |thread, _cx| {
+            assert_eq!(thread.message_queue.len(), 1);
+            assert!(thread.message_queue.front_wants_steer());
+        });
     }
 
     #[gpui::test]

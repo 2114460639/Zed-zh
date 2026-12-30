@@ -113,6 +113,23 @@ impl MessageQueue {
         self.can_fast_track = true;
     }
 
+    /// Appends a follow-up typed while the agent is still generating to the
+    /// most recent queued entry, so several messages typed during one turn are
+    /// delivered together. Returns the merged content, or `None` when the queue
+    /// is empty.
+    pub fn merge_into_last(
+        &mut self,
+        content: Vec<acp_v2::ContentBlock>,
+        tracked_buffers: Vec<Entity<Buffer>>,
+    ) -> Option<Vec<acp_v2::ContentBlock>> {
+        let entry = self.entries.back_mut()?;
+        append_content_blocks(&mut entry.content, content);
+        entry.tracked_buffers.extend(tracked_buffers);
+        self.processing_state = ProcessingState::AutoProcess;
+        self.can_fast_track = true;
+        Some(entry.content.clone())
+    }
+
     pub fn remove(&mut self, id: QueueEntryId) -> Option<QueueEntry> {
         let index = self.entries.iter().position(|entry| entry.id == id)?;
         self.entries.remove(index)
@@ -207,4 +224,23 @@ impl MessageQueue {
     pub fn resume(&mut self) {
         self.processing_state = ProcessingState::AutoProcess;
     }
+}
+
+fn append_content_blocks(
+    existing: &mut Vec<acp_v2::ContentBlock>,
+    incoming: Vec<acp_v2::ContentBlock>,
+) {
+    if incoming.is_empty() {
+        return;
+    }
+    if existing.is_empty() {
+        *existing = incoming;
+        return;
+    }
+    if matches!(existing.last(), Some(acp_v2::ContentBlock::Text(_)))
+        && matches!(incoming.first(), Some(acp_v2::ContentBlock::Text(_)))
+    {
+        existing.push(acp_v2::ContentBlock::Text(acp_v2::TextContent::new("\n\n")));
+    }
+    existing.extend(incoming);
 }
