@@ -6072,6 +6072,18 @@ mod internal_tests {
             Some(CompletionIntent::ThreadContextSummarization)
         );
         fake.end_stream(&model, &request);
+        for _ in 0..2 {
+            cx.run_until_parked();
+            let fallback = fake
+                .pending_completions_for(&model)
+                .pop()
+                .expect("compaction retry starts");
+            assert_eq!(
+                fallback.intent,
+                Some(CompletionIntent::ThreadContextSummarization)
+            );
+            fake.end_stream(&model, &fallback);
+        }
         completion
             .await
             .expect("driver completed")

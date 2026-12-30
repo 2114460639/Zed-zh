@@ -128,6 +128,17 @@ pub const MIN_COMPACTION_CONTEXT_WINDOW: u64 = 80_000;
 // Using the heuristic that 1 token is about 4 bytes, keep the last 80K bytes of user-message content (~20k tokens).
 const COMPACTION_RETAINED_USER_MESSAGES_BYTE_BUDGET: usize = 120_000;
 
+/// Maximum number of compaction attempts: the detailed prompt first, then a
+/// shorter prompt with thinking disabled, then one with the model's default
+/// thinking settings, each with an explicit output budget, for models that
+/// returned no visible text.
+const MAX_COMPACTION_ATTEMPTS: u32 = 3;
+
+/// Shorter compaction prompt used when the detailed prompt produced no visible
+/// output, e.g. because a reasoning model spent the whole output budget on
+/// thinking or the endpoint ignored the long prompt.
+const COMPACTION_FALLBACK_PROMPT: &str = "请把以上对话整理成一份详细的交接总结，供另一个智能体继续工作使用。直接输出总结正文（Markdown），包含：用户目标与要求、当前进展、已做的决定、修改过的文件与关键代码、运行过的命令与验证结果、重要数据与引用、踩过的坑、下一步计划。保留精确的路径、标识符、命令和报错原文；使用用户对话中的语言；不要调用工具，不要省略关键事实。";
+
 /// Returned when a turn is attempted but no language model has been selected.
 #[derive(Debug)]
 pub struct NoModelConfiguredError;
@@ -3660,71 +3671,102 @@ impl Thread {
         let result: Result<ControlFlow<()>> = async {
             let provider =
                 cx.update(|cx| LanguageModelRegistry::read_global(cx).provider_for_model(&model))?;
-            let stream = futures::select_biased! {
-                _ = cancellation_rx.changed().fuse() => {
-                    if *cancellation_rx.borrow() {
-                        log::debug!("Compaction cancelled before request started");
-                        return Ok(ControlFlow::Break(()));
-                    }
-                    return Ok(ControlFlow::Continue(()));
-                }
-                result = provider.stream_completion(&model, request, cx).fuse() => result,
-            };
-            let mut stream = stream?;
-
             let mut summary = String::new();
-            loop {
-                let event = futures::select_biased! {
+            let mut reasoning = String::new();
+            for attempt in 1..=MAX_COMPACTION_ATTEMPTS {
+                let attempt_request = if attempt == 1 {
+                    request.clone()
+                } else {
+                    let thinking_allowed = attempt > 2;
+                    this.update(cx, |this, _cx| {
+                        this.fallback_compaction_request(&request, &model, thinking_allowed)
+                    })?
+                };
+                let stream = futures::select_biased! {
                     _ = cancellation_rx.changed().fuse() => {
                         if *cancellation_rx.borrow() {
-                            log::debug!("Compaction cancelled while summarizing");
+                            log::debug!("Compaction cancelled before request started");
                             return Ok(ControlFlow::Break(()));
                         }
-                        continue;
+                        return Ok(ControlFlow::Continue(()));
                     }
-                    event = stream.next().fuse() => event,
+                    result = provider.stream_completion(&model, attempt_request, cx).fuse() => result,
                 };
+                let mut stream = stream?;
+
+                summary.clear();
+                loop {
+                    let event = futures::select_biased! {
+                        _ = cancellation_rx.changed().fuse() => {
+                            if *cancellation_rx.borrow() {
+                                log::debug!("Compaction cancelled while summarizing");
+                                return Ok(ControlFlow::Break(()));
+                            }
+                            continue;
+                        }
+                        event = stream.next().fuse() => event,
+                    };
+
+                    if *cancellation_rx.borrow() {
+                        return Ok(ControlFlow::Break(()));
+                    }
+                    let Some(event) = event else {
+                        break;
+                    };
+
+                    match event? {
+                        LanguageModelCompletionEvent::Text(text) => {
+                            summary.push_str(&text);
+                            event_stream.send_context_compaction_update(compaction_id.clone(), &text);
+                        }
+                        LanguageModelCompletionEvent::Thinking { text, .. } => {
+                            reasoning.push_str(&text);
+                        }
+                        LanguageModelCompletionEvent::UsageUpdate(usage) => {
+                            this.update(cx, |this, _cx| {
+                                this.accumulate_token_usage(usage);
+                            })?;
+                        }
+                        LanguageModelCompletionEvent::Stop(_)
+                        | LanguageModelCompletionEvent::Started
+                        | LanguageModelCompletionEvent::Queued { .. }
+                        | LanguageModelCompletionEvent::RedactedThinking { .. }
+                        | LanguageModelCompletionEvent::ReasoningDetails(_)
+                        | LanguageModelCompletionEvent::InputTransformations(_)
+                        | LanguageModelCompletionEvent::ToolUse(_)
+                        | LanguageModelCompletionEvent::ToolUseJsonParseError { .. }
+                        | LanguageModelCompletionEvent::StartMessage { .. }
+                        | LanguageModelCompletionEvent::Compaction(_) => {}
+                    }
+                }
 
                 if *cancellation_rx.borrow() {
+                    log::debug!("Compaction cancelled after summarizing");
                     return Ok(ControlFlow::Break(()));
                 }
-                let Some(event) = event else {
-                    break;
-                };
 
-                match event? {
-                    LanguageModelCompletionEvent::Text(text) => {
-                        summary.push_str(&text);
-                        event_stream.send_context_compaction_update(compaction_id.clone(), &text);
-                    }
-                    LanguageModelCompletionEvent::UsageUpdate(usage) => {
-                        this.update(cx, |this, _cx| {
-                            this.accumulate_token_usage(usage);
-                        })?;
-                    }
-                    LanguageModelCompletionEvent::Stop(_)
-                    | LanguageModelCompletionEvent::Started
-                    | LanguageModelCompletionEvent::Queued { .. }
-                    | LanguageModelCompletionEvent::Thinking { .. }
-                    | LanguageModelCompletionEvent::RedactedThinking { .. }
-                    | LanguageModelCompletionEvent::ReasoningDetails(_)
-                    | LanguageModelCompletionEvent::InputTransformations(_)
-                    | LanguageModelCompletionEvent::ToolUse(_)
-                    | LanguageModelCompletionEvent::ToolUseJsonParseError { .. }
-                    | LanguageModelCompletionEvent::StartMessage { .. }
-                    | LanguageModelCompletionEvent::Compaction(_) => {}
+                if !summary.trim().is_empty() {
+                    break;
+                }
+                if attempt < MAX_COMPACTION_ATTEMPTS {
+                    log::warn!(
+                        "Compaction attempt {attempt} produced an empty summary; retrying with a simplified request"
+                    );
                 }
             }
 
-            if *cancellation_rx.borrow() {
-                log::debug!("Compaction cancelled after summarizing");
-                return Ok(ControlFlow::Break(()));
-            }
-
-            let summary = summary.trim().to_string();
+            let mut summary = summary.trim().to_string();
             if summary.is_empty() {
-                log::warn!("Compaction produced an empty summary");
-                return Err(anyhow::anyhow!("Compaction produced an empty summary"));
+                let reasoning = reasoning.trim().to_string();
+                if reasoning.is_empty() {
+                    log::warn!("Compaction produced an empty summary");
+                    return Err(anyhow::anyhow!("Compaction produced an empty summary"));
+                }
+                log::warn!(
+                    "Compaction produced no visible text; using the model's reasoning output as the summary"
+                );
+                event_stream.send_context_compaction_update(compaction_id.clone(), &reasoning);
+                summary = reasoning;
             }
 
             log::debug!("Compaction succeeded:\n{summary}");
@@ -5083,6 +5125,51 @@ impl Thread {
         });
 
         request
+    }
+
+    /// Retry request for compaction attempts that produced no visible text:
+    /// a shorter prompt, optional thinking override, and an explicit output
+    /// budget so a reasoning model can finish thinking and still write the
+    /// summary.
+    fn fallback_compaction_request(
+        &self,
+        request: &LanguageModelRequest,
+        model: &LanguageModel,
+        thinking_allowed: bool,
+    ) -> LanguageModelRequest {
+        let mut fallback = request.clone();
+        if let Some(last_message) = fallback.messages.last_mut() {
+            last_message.content = vec![COMPACTION_FALLBACK_PROMPT.into()];
+        }
+        fallback.thinking_allowed = thinking_allowed;
+        fallback.thinking_effort = thinking_allowed
+            .then(|| self.thinking_effort.clone())
+            .flatten();
+        fallback.max_output_tokens = self.compaction_max_output_tokens(model);
+        fallback
+    }
+
+    fn compaction_max_output_tokens(&self, model: &LanguageModel) -> Option<u64> {
+        const DEFAULT_COMPACTION_OUTPUT_TOKENS: u64 = 16_384;
+        const MAX_COMPACTION_OUTPUT_TOKENS: u64 = 32_768;
+        const MIN_COMPACTION_OUTPUT_TOKENS: u64 = 1_024;
+        const COMPACTION_PROMPT_RESERVE_TOKENS: u64 = 1_500;
+
+        let desired = model
+            .max_output_tokens()
+            .unwrap_or(DEFAULT_COMPACTION_OUTPUT_TOKENS)
+            .clamp(MIN_COMPACTION_OUTPUT_TOKENS, MAX_COMPACTION_OUTPUT_TOKENS);
+        let Some(capacity) = self.input_token_capacity() else {
+            return Some(desired);
+        };
+        let Some(usage) = self.context_usage else {
+            return Some(desired);
+        };
+        let used = total_input_tokens(usage).saturating_add(usage.output_tokens);
+        let headroom = capacity
+            .saturating_sub(used)
+            .saturating_sub(COMPACTION_PROMPT_RESERVE_TOKENS);
+        Some(headroom.clamp(MIN_COMPACTION_OUTPUT_TOKENS, desired))
     }
 
     pub fn to_markdown(&self) -> String {
@@ -8706,8 +8793,14 @@ mod tests {
         cx.run_until_parked();
 
         let request = fake.pending_completions().pop().unwrap();
-        // End the stream without emitting any summary text.
+        // End every attempt's stream without emitting any summary text: the
+        // detailed prompt, then the two fallback requests.
         fake.end_stream(&model, &request);
+        for _ in 0..2 {
+            cx.run_until_parked();
+            let fallback = fake.pending_completions().pop().unwrap();
+            fake.end_stream(&model, &fallback);
+        }
         cx.run_until_parked();
 
         // An error is surfaced, and the thread is left exactly as it was. The
@@ -8724,6 +8817,119 @@ mod tests {
             assert_eq!(thread.messages.len(), 2);
             assert!(matches!(&*thread.messages[0], Message::User(_)));
             assert!(matches!(&*thread.messages[1], Message::Agent(_)));
+        });
+    }
+
+    /// When the detailed compaction request returns no visible text, compaction
+    /// retries with a shorter prompt, thinking disabled, and an explicit output
+    /// budget; a summary from the retry completes the compaction.
+    #[gpui::test]
+    async fn test_manual_compact_retries_with_simplified_request(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.update_model("fake", |model| {
+            model.supports_thinking = true;
+            model.max_output_tokens = Some(16_384);
+        });
+
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_model(model.clone(), cx);
+                thread.set_thinking_enabled(true, cx);
+                thread.set_thinking_effort(Some("high".to_string()), cx);
+                thread
+                    .messages
+                    .push(user_text_message(ClientUserMessageId::new(), "old user"));
+                thread.messages.push(agent_text_message("old assistant"));
+            });
+        });
+
+        let _events = cx
+            .update(|cx| {
+                thread.update(cx, |thread, cx| {
+                    thread.compact(ClientUserMessageId::new(), cx)
+                })
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        let request = fake.pending_completions().pop().unwrap();
+        assert_eq!(
+            request.messages.last().unwrap().string_contents(),
+            COMPACTION_PROMPT
+        );
+        assert!(request.max_output_tokens.is_none());
+        fake.end_stream(&model, &request);
+        cx.run_until_parked();
+
+        let fallback = fake.pending_completions().pop().unwrap();
+        assert_eq!(
+            fallback.messages.last().unwrap().string_contents(),
+            COMPACTION_FALLBACK_PROMPT
+        );
+        assert!(!fallback.thinking_allowed);
+        assert_eq!(fallback.thinking_effort, None);
+        assert_eq!(fallback.max_output_tokens, Some(16_384));
+        fake.send_text(&model, &fallback, "fallback summary");
+        fake.end_stream(&model, &fallback);
+        cx.run_until_parked();
+
+        thread.read_with(cx, |thread, _cx| {
+            assert!(matches!(
+                &*thread.messages[3],
+                Message::Compaction(CompactionInfo::Summary(summary)) if summary.as_ref() == "fallback summary"
+            ));
+        });
+    }
+
+    /// Some reasoning endpoints only stream thinking text. When every attempt
+    /// produces no visible text, the reasoning output is kept as the summary
+    /// instead of failing the compaction.
+    #[gpui::test]
+    async fn test_manual_compact_uses_reasoning_when_no_visible_text(cx: &mut TestAppContext) {
+        let (thread, _event_stream, fake) = setup_thread_for_test(cx).await;
+        let model = fake.model("fake");
+
+        cx.update(|cx| {
+            thread.update(cx, |thread, cx| {
+                thread.set_model(model.clone(), cx);
+                thread
+                    .messages
+                    .push(user_text_message(ClientUserMessageId::new(), "old user"));
+                thread.messages.push(agent_text_message("old assistant"));
+            });
+        });
+
+        let _events = cx
+            .update(|cx| {
+                thread.update(cx, |thread, cx| {
+                    thread.compact(ClientUserMessageId::new(), cx)
+                })
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        let request = fake.pending_completions().pop().unwrap();
+        fake.send_event(
+            &model,
+            &request,
+            LanguageModelCompletionEvent::Thinking {
+                text: "reasoning summary".to_string(),
+                signature: None,
+            },
+        );
+        fake.end_stream(&model, &request);
+        for _ in 0..2 {
+            cx.run_until_parked();
+            let fallback = fake.pending_completions().pop().unwrap();
+            fake.end_stream(&model, &fallback);
+        }
+        cx.run_until_parked();
+
+        thread.read_with(cx, |thread, _cx| {
+            assert!(matches!(
+                &*thread.messages[3],
+                Message::Compaction(CompactionInfo::Summary(summary)) if summary.as_ref() == "reasoning summary"
+            ));
         });
     }
 
