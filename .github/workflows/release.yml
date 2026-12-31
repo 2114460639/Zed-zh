@@ -223,18 +223,36 @@ jobs:
         run: ./script/linux
 
       - name: 安装 clang-19 / lld-19 / llvm-19（交叉编译 Windows 目标）
-        # cargo-xwin 下载的 MSVC STL 要求 Clang 19+（yvals_core.h 的 STL1000 检查）
+        # cargo-xwin 下载的 MSVC STL 要求 Clang 19+（yvals_core.h 的 STL1000 检查）。
+        # apt.llvm.org 的 clang-19 包不带 clang-cl / lld-link / llvm-lib 这些按名调用的入口，
+        # 这里在 /usr/local/bin 建软链：clang-cl 是 clang 的 argv[0] 驱动模式，lld-link 同 lld。
         run: |
+          set -euo pipefail
           wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
           echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main" | sudo tee /etc/apt/sources.list.d/llvm-toolchain-19.list >/dev/null
           sudo apt-get update
           sudo apt-get install -y clang-19 lld-19 llvm-19
-          for tool in clang-cl lld-link llvm-lib llvm-rc llvm-objcopy; do
-            if [ -x "/usr/lib/llvm-19/bin/${tool}" ]; then
-              sudo ln -sf "/usr/lib/llvm-19/bin/${tool}" "/usr/local/bin/${tool}"
-            fi
-          done
+          LLVM_BIN=/usr/lib/llvm-19/bin
+          sudo ln -sf "${LLVM_BIN}/clang" /usr/local/bin/clang-cl
+          if [ -x "${LLVM_BIN}/lld-link" ]; then
+            sudo ln -sf "${LLVM_BIN}/lld-link" /usr/local/bin/lld-link
+          else
+            sudo ln -sf "${LLVM_BIN}/lld" /usr/local/bin/lld-link
+          fi
+          if [ -x "${LLVM_BIN}/llvm-lib" ]; then
+            sudo ln -sf "${LLVM_BIN}/llvm-lib" /usr/local/bin/llvm-lib
+          else
+            sudo ln -sf "${LLVM_BIN}/llvm-ar" /usr/local/bin/llvm-lib
+          fi
+          if [ -x "${LLVM_BIN}/llvm-rc" ]; then
+            sudo ln -sf "${LLVM_BIN}/llvm-rc" /usr/local/bin/llvm-rc
+          fi
+          if [ -x "${LLVM_BIN}/llvm-objcopy" ]; then
+            sudo ln -sf "${LLVM_BIN}/llvm-objcopy" /usr/local/bin/llvm-objcopy
+          fi
+          command -v clang-cl
           clang-cl --version | head -n1
+          command -v lld-link
           lld-link --version | head -n1
           command -v zip >/dev/null 2>&1 || sudo apt-get install -y zip unzip
 

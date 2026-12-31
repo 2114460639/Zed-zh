@@ -2,11 +2,11 @@
 
 ## v1.1.3
 
-构建与发布改为 GitHub Actions 全自动，并默认关闭语言服务器与 Node 的自动下载，离线 / 内网环境不再触发外网请求。
+构建与发布改为 GitHub Actions 全自动，并新增语言服务器下载开关。
 
 ### 改进
 
-- **禁止自动下载语言服务器与 Node**：新增 `global_lsp_settings.allow_binary_download`（默认 `false`）。打开 C/C++、Python、JavaScript/TypeScript、Go、JSON、YAML、CSS、Bash、ESLint、Tailwind 等文件时，如果本地没有对应的语言服务器，不再自动从 GitHub Releases、npm 仓库或 nodejs.org 下载；需要时请配置 `lsp.<server>.binary.path` 指向本地已安装的服务器，或把该项设为 `true` 恢复自动下载。
+- **语言服务器与 Node 下载开关**：新增 `global_lsp_settings.allow_binary_download`（默认 `true`，保持上游行为：本地找不到语言服务器时从 GitHub Releases、npm 仓库或 nodejs.org 下载，适用于 clangd、rust-analyzer、gopls、ruff/ty/pyrefly、vtsls、pyright、JSON/YAML/CSS/Bash/ESLint/Tailwind 等）。受限内网或完全离线环境可设为 `false` 禁止所有自动下载，并用 `lsp.<server>.binary.path` 指定本地服务器。
 - **默认不自动安装扩展**：`auto_install_extensions` 默认改为空（原先默认自动安装 `html` 扩展，会访问扩展市场）。
 - **自动构建与发布**：`.github/workflows/release.yml` 在 push 到 `main` 后自动运行——`ubuntu-22.04` 上并行构建 Linux（原生，clang-18）与 Windows（`cargo-xwin` 交叉编译，clang-19 + 预编译 D3D11 着色器 + `livekit-rust-sdks` 的 `jsep.h` 补丁），成功后自动创建下一个补丁版本的标签与 Release，并上传 `zed-zh-linux-x86_64.tar.gz` 与 `zed-zh-windows-x86_64.zip`。
 - 发布说明优先取本文件对应版本的 `## vX.Y.Z` 小节，没有对应小节时自动列出上次发布以来的提交；支持手动指定版本（`gh workflow run release.yml -f version=vX.Y.Z`）与只构建不发布（`-f dry_run=true`）。

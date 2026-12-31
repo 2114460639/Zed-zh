@@ -365,11 +365,11 @@ pub struct GlobalLspSettingsContent {
     /// Whether Zed may download language servers (and the Node.js runtime used by npm-based
     /// language servers) from the network when a matching binary is not found locally.
     ///
-    /// Disabled by default in Zed-zh so offline / intranet environments never contact GitHub,
-    /// npm or nodejs.org automatically. Set to `true` to restore the upstream auto-download
-    /// behavior, or configure an explicit `lsp.<server>.binary.path` instead.
+    /// Defaults to the upstream behavior (`true`). Set to `false` to forbid all automatic
+    /// downloads (GitHub Releases, npm registry, nodejs.org) in restricted offline / intranet
+    /// environments, and configure an explicit `lsp.<server>.binary.path` instead.
     ///
-    /// Default: `false`
+    /// Default: `true`
     pub allow_binary_download: Option<bool>,
 }
 

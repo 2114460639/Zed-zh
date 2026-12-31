@@ -152,7 +152,7 @@ pub struct GlobalLspSettings {
     /// Whether Zed may download language servers (and the Node.js runtime used by npm-based
     /// language servers) when a matching binary is not found locally.
     ///
-    /// Default: `false` (offline / intranet friendly)
+    /// Default: `true` (set to `false` to forbid automatic downloads in offline / intranet environments)
     pub allow_binary_download: bool,
 }
 
@@ -165,7 +165,7 @@ impl Default for GlobalLspSettings {
             max_buffer_size: 50 * 1024 * 1024,
             notifications: LspNotificationSettings::default(),
             semantic_token_rules: SemanticTokenRules::default(),
-            allow_binary_download: false,
+            allow_binary_download: true,
         }
     }
 }
