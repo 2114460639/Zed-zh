@@ -1,5 +1,21 @@
 # Zed-zh 发布说明
 
+## v1.1.3
+
+构建与发布改为 GitHub Actions 全自动：推送代码后自动编译 Linux / Windows 发布包并发布新版本，不再需要本地构建。
+
+### 改进
+
+- **自动构建与发布**：`.github/workflows/release.yml` 在 push 到 `main` 后自动运行——`ubuntu-22.04` 上并行构建 Linux（原生，clang-18）与 Windows（`cargo-xwin` 交叉编译，预编译 D3D11 着色器 + `livekit-rust-sdks` 的 `jsep.h` 补丁），成功后自动创建下一个补丁版本的标签与 Release，并上传 `zed-zh-linux-x86_64.tar.gz` 与 `zed-zh-windows-x86_64.zip`。
+- 发布说明优先取本文件对应版本的 `## vX.Y.Z` 小节，没有对应小节时自动列出上次发布以来的提交；支持手动指定版本（`gh workflow run release.yml -f version=vX.Y.Z`）与只构建不发布（`-f dry_run=true`）。
+- 移除继承自上游的三平台安装包流水线（`.deb`、Inno Setup 安装器、`.dmg`、`remote-server` 包）与 `verify_version` 上游版本校验 job。
+- 构建时关闭 release 调试信息（`CARGO_PROFILE_RELEASE_DEBUG=0`）以降低磁盘与链接内存占用，产物仍经 `llvm-objcopy --strip-unneeded` 处理。
+
+### 下载
+
+- `zed-zh-linux-x86_64.tar.gz`：Linux x86_64 可执行文件（`zed-editor` 与 `zed` CLI）。
+- `zed-zh-windows-x86_64.zip`：Windows 绿色版（`zed.exe` 与 `cli.exe`），解压即用。
+
 ## v1.1.2
 
 启用对话中向用户提问的工具，智能体可以在任务中途提问并等待回答后继续。

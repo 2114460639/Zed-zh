@@ -37,7 +37,7 @@ Zed 的简体中文定制分支，面向**内网 / 离线环境**的 AI IDE。�
 
 ## 下载与安装
 
-发布产物见 [Releases](../../releases) 页面。
+发布产物见 [Releases](../../releases) 页面，由 GitHub Actions 在推送代码后自动构建并发布（见「从源码构建 → GitHub Actions 自动构建与发布」）。
 
 | 平台 | 产物 | 说明 |
 | --- | --- | --- |
@@ -89,13 +89,30 @@ API Key 建议通过环境变量注入，不要写进仓库文件。
 
 ## 从源码构建
 
-### 环境要求
+### GitHub Actions 自动构建与发布（推荐）
+
+推送到 `main` 后由 [`.github/workflows/release.yml`](.github/workflows/release.yml) 在 GitHub 托管 runner 上自动完成编译、打包与发布，本地不需要编译：
+
+1. **push 到 `main`** 自动触发；也可以在 Actions 页面手动 `Run workflow`（`gh workflow run release.yml --ref main`）。提交信息带 `[skip ci]` 时 GitHub 会跳过本次运行。
+2. 两个 job 并行构建（均为 `ubuntu-22.04`，4 核 16 GB，冷构建约 1～2 小时）：
+   - **Linux x86_64**：原生构建（clang-18，glibc 2.35 基线，兼容 Debian 12+ / Ubuntu 22.04+），`llvm-objcopy --strip-unneeded` 后打包 `zed-zh-linux-x86_64.tar.gz`（`zed-editor` + `zed`）。
+   - **Windows x86_64**：同一环境用 `cargo-xwin` 交叉编译（下载 gpui 预编译 D3D11 着色器到 `GPUI_SHADERS_DIR`，并给 `livekit-rust-sdks` 的 `jsep.h` 打 `PeerContext` 补丁），打包绿色版 `zed-zh-windows-x86_64.zip`（`zed.exe` + `cli.exe`）。
+3. 两个构建都成功后，`release` job 自动创建**下一个补丁版本**的标签与 GitHub Release（例：最新标签 `v1.1.2` → 发布 `v1.1.3`，标题 `Zed-zh v1.1.3`），上传上述两个产物并标记 Latest。
+4. 发布说明优先取 `RELEASE_NOTES.md` 中对应版本的 `## vX.Y.Z` 小节；没有对应小节时自动列出上次发布以来的提交。**发新版本前在 `RELEASE_NOTES.md` 顶部写好 `## vX.Y.Z` 小节即可。**
+5. 手动指定版本：`gh workflow run release.yml --ref main -f version=v1.2.0`；只验证构建不发布：加 `-f dry_run=true`。
+6. 查看进度：`gh run watch` 或仓库 Actions 页面。构建缓存只缓存 Cargo 依赖（`~/.cargo`）与 `cargo-xwin` 的 MSVC 头文件，不缓存 `target/`（超过 GitHub 10 GB 缓存上限）；构建时设置 `CARGO_PROFILE_RELEASE_DEBUG=0` 降低磁盘与链接内存占用。
+
+> 继承自上游 / 汉化分支的三平台安装包流水线（`.deb`、Inno Setup 安装器、`.dmg`、`remote-server` 包）与 `verify_version` 上游版本校验已不再使用；对应的 `script/bundle-*` 脚本仍保留在仓库中。
+
+### 本地构建（备用）
+
+CI 构建慢或需要临时验证时可在本机构建。环境要求：
 
 - Rust 1.100.0（`rust-toolchain.toml` 固定，`rustup` 会自动安装）
 - Linux 构建依赖见 [Linux 构建指南](./docs/src/development/linux.md)
 - 修改 locale 后需先单独编译 `zed_i18n`；修改 `assets/settings/default.json` 后需 `touch crates/assets/src/assets.rs crates/settings/src/settings.rs`
 
-### Linux 原生构建
+#### Linux 原生构建
 
 ```bash
 export PATH=$HOME/.cargo/bin:$PATH
@@ -112,7 +129,7 @@ llvm-objcopy --strip-unneeded target/release-fast/zed ~/libexec/zed-editor
 llvm-objcopy --strip-debug --discard-all target/release-fast/cli ~/bin/zed
 ```
 
-### 发布构建（体积更小）
+#### 发布构建（体积更小）
 
 日常开发用 `release-fast`（编译快，但带完整调试信息，二进制较大）；发布给用户时用 `--release` + `.cargo/bundle-config.toml`（`opt-level = "z"`、thin LTO、`--icf=safe`），再 strip 调试信息：
 
@@ -126,12 +143,12 @@ llvm-objcopy --strip-debug --discard-all target/release/cli ~/bin/zed
 tar -czf zed-zh-linux-x86_64.tar.gz -C ~/libexec zed-editor -C ~/bin zed
 
 # Windows（交叉编译，绿色版 zip）
-GPUI_SHADERS_DIR=$HOME/gpui-shaders-d3d11 cargo xwin --config .cargo/bundle-config.toml \
+GPUI_SHADERS_DIR=$HOME/gpui-shaders-d3d11 cargo --config .cargo/bundle-config.toml xwin \
   build --release --target x86_64-pc-windows-msvc -p zed -p cli
 cd target/x86_64-pc-windows-msvc/release && zip -9 zed-zh-windows-x86_64.zip zed.exe cli.exe
 ```
 
-### Windows 交叉编译（WSL / Linux 主机）
+#### Windows 交叉编译（WSL / Linux 主机）
 
 ```bash
 rustup target add x86_64-pc-windows-msvc
@@ -158,7 +175,9 @@ rm -rf target/x86_64-pc-windows-msvc/release-fast/build/webrtc-sys*
 
 产物为 `target/x86_64-pc-windows-msvc/release-fast/zed.exe` 与 `cli.exe`。交叉编译时不会自动下载 ConPTY（`conpty.dll` / `OpenConsole.exe`）；Windows 11 自带 ConPTY，Windows 10 如需完整终端支持，请把这两个文件放到 `zed.exe` 同目录。
 
-### 打包脚本
+#### 打包脚本（参考）
+
+本仓库自动发布直接打 tar.gz / zip（见上文「GitHub Actions 自动构建与发布」）；下列继承自上游的脚本保留在仓库中，但不再由发布流水线调用：
 
 - Linux：`script/bundle-linux`、`script/bundle-linux-deb`
 - Windows：`script/bundle-windows.ps1`（Inno Setup 安装器，需在 Windows 上运行）

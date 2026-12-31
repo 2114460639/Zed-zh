@@ -9,7 +9,9 @@ status: active
 
 # fork 发布 release 的流程与版本号策略
 
-> **继承说明（2026-12-28）**：本页继承自 [ReachForStar/zed-ZH_CN](https://github.com/ReachForStar/zed-ZH_CN)，描述原仓库的 CI 发布流程（`release.yml` 三平台安装包、`scripts/sync-upstream-version.py`、git-proxy 等），**不适用于 Zed-zh**。Zed-zh 当前的发布产物与构建方式见根目录 `README.md`。
+> **继承说明（2026-12-28）**：本页继承自 [ReachForStar/zed-ZH_CN](https://github.com/ReachForStar/zed-ZH_CN)，描述原仓库的 CI 发布流程（`release.yml` 三平台安装包、`scripts/sync-upstream-version.py`、git-proxy 等），**不适用于 Zed-zh**。
+>
+> **Zed-zh 现行流程（2026-12-31 起）**：`.github/workflows/release.yml` 在 push 到 `main` 时自动构建并发布——`prepare` 计算下一个补丁版本（最新 `vX.Y.Z` 标签 +1；`workflow_dispatch` 可用 `version` 指定、`dry_run` 只构建不发布），`build_linux` / `build_windows` 在 `ubuntu-22.04` 上并行构建（Windows 用 cargo-xwin 交叉编译），`release` 用 `gh release create --latest` 创建标签与 Release 并上传 `zed-zh-linux-x86_64.tar.gz` 与 `zed-zh-windows-x86_64.zip`；发布说明取 `RELEASE_NOTES.md` 对应 `## vX.Y.Z` 小节，缺失时列提交。详见根目录 `README.md`「从源码构建 → GitHub Actions 自动构建与发布」。
 
 ## 定义
 
