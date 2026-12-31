@@ -47,7 +47,7 @@ Zed 的简体中文定制分支，面向**内网 / 离线环境**的 AI IDE。�
 | Linux x86_64 | `zed-zh-linux-x86_64.tar.gz` | 含 `zed-editor` 与 `zed` CLI，解压后运行 `./zed-editor`，或把 `zed` 放入 `PATH` |
 | Windows x86_64 | `zed-zh-windows-x86_64.zip` | 绿色版（免安装）：含 `zed.exe` 与 `cli.exe`，解压后运行 `zed.exe` |
 
-> 构建使用 `--release` + `.cargo/bundle-config.toml`（`opt-level = "z"`、thin LTO、`--icf=safe`）并 strip 调试信息。产物**未做代码签名**：Windows 首次运行 SmartScreen 提示「未知发布者」时点「更多信息 → 仍要运行」。
+> 构建使用 `--release` + `.cargo/bundle-config.toml`（`opt-level = "z"`、thin LTO、`--icf=safe`）并 strip 调试信息。
 
 ### 模型配置
 

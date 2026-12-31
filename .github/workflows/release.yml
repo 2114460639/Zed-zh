@@ -359,8 +359,6 @@ jobs:
           {
             echo "> **Zed-zh** 简体中文定制版，面向内网 / 离线环境的 AI IDE。"
             echo ">"
-            echo "> ⚠️ **未签名**：本构建未做代码签名，Windows 首次运行可能提示「未知发布者」，点「更多信息 → 仍要运行」。"
-            echo ">"
             echo "> - Linux x86_64：\`zed-zh-linux-x86_64.tar.gz\`（\`zed-editor\` 主程序 + \`zed\` CLI，解压后直接运行）"
             echo "> - Windows x86_64：\`zed-zh-windows-x86_64.zip\`（绿色版，\`zed.exe\` + \`cli.exe\`，解压即用）"
             echo ">"
