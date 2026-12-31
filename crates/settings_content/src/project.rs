@@ -362,6 +362,15 @@ pub struct GlobalLspSettingsContent {
     pub notifications: Option<LspNotificationSettingsContent>,
     /// Rules for rendering LSP semantic tokens.
     pub semantic_token_rules: Option<SemanticTokenRules>,
+    /// Whether Zed may download language servers (and the Node.js runtime used by npm-based
+    /// language servers) from the network when a matching binary is not found locally.
+    ///
+    /// Disabled by default in Zed-zh so offline / intranet environments never contact GitHub,
+    /// npm or nodejs.org automatically. Set to `true` to restore the upstream auto-download
+    /// behavior, or configure an explicit `lsp.<server>.binary.path` instead.
+    ///
+    /// Default: `false`
+    pub allow_binary_download: Option<bool>,
 }
 
 #[with_fallible_options]

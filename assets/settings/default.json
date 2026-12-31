@@ -2473,9 +2473,8 @@
   //
   // If you don't want any of these extensions, add this field to your settings
   // and change the value to `false`.
-  "auto_install_extensions": {
-    "html": true,
-  },
+  // Zed-zh: no extension is installed from the marketplace on startup (local import only).
+  "auto_install_extensions": {},
   // Whether to suggest installing extensions based on the files you open.
   "suggest_extensions": false,
   // The capabilities granted to extensions.
@@ -2898,6 +2897,12 @@
   "global_lsp_settings": {
     // Whether to show the LSP servers button in the status bar.
     "button": true,
+    // Whether Zed may download language servers (and the Node.js runtime used by npm-based
+    // language servers) from the network when a matching binary is not found locally.
+    // Disabled by default in Zed-zh so offline / intranet environments never contact
+    // GitHub, npm or nodejs.org automatically. Configure `lsp.<server>.binary.path` to use
+    // a locally installed server instead, or set this to true to restore auto-download.
+    "allow_binary_download": false,
     // The maximum amount of time to wait for responses from language servers, in seconds.
     // A value of 0 will result in no timeout being applied.
     //

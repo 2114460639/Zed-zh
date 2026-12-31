@@ -562,13 +562,16 @@ impl LocalLspStore {
             });
         let update_binary_status = wait_until_worktree_trust.is_none();
 
+        let allow_binary_download = ProjectSettings::get_global(cx)
+            .global_lsp_settings
+            .allow_binary_download;
         let binary = self.get_language_server_binary(
             worktree_abs_path.clone(),
             adapter.clone(),
             settings,
             toolchain.clone(),
             delegate.clone(),
-            true,
+            allow_binary_download,
             wait_until_worktree_trust,
             cx,
         );

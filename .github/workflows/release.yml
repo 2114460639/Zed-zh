@@ -222,15 +222,16 @@ jobs:
       - name: 安装 Linux 系统依赖
         run: ./script/linux
 
-      - name: 安装 clang-18 / lld-18 / llvm-18（交叉编译 Windows 目标）
+      - name: 安装 clang-19 / lld-19 / llvm-19（交叉编译 Windows 目标）
+        # cargo-xwin 下载的 MSVC STL 要求 Clang 19+（yvals_core.h 的 STL1000 检查）
         run: |
           wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
-          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm-toolchain-18.list >/dev/null
+          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main" | sudo tee /etc/apt/sources.list.d/llvm-toolchain-19.list >/dev/null
           sudo apt-get update
-          sudo apt-get install -y clang-18 lld-18 llvm-18
+          sudo apt-get install -y clang-19 lld-19 llvm-19
           for tool in clang-cl lld-link llvm-lib llvm-rc llvm-objcopy; do
-            if [ -x "/usr/lib/llvm-18/bin/${tool}" ]; then
-              sudo ln -sf "/usr/lib/llvm-18/bin/${tool}" "/usr/local/bin/${tool}"
+            if [ -x "/usr/lib/llvm-19/bin/${tool}" ]; then
+              sudo ln -sf "/usr/lib/llvm-19/bin/${tool}" "/usr/local/bin/${tool}"
             fi
           done
           clang-cl --version | head -n1

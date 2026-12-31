@@ -70,15 +70,18 @@ impl ManagedResource for Npm {
     type CommandKind = NpmCommandKind;
 
     fn context(cx: &mut App) -> Task<Result<std::rc::Rc<NpmContext>>> {
-        let settings = cx
-            .global::<settings::SettingsStore>()
-            .merged_settings()
-            .node
-            .clone()
-            .unwrap_or_default();
+        let merged_settings = cx.global::<settings::SettingsStore>().merged_settings();
+        let settings = merged_settings.node.clone().unwrap_or_default();
+        // Zed-zh: only download Node.js from nodejs.org when explicitly enabled via
+        // `global_lsp_settings.allow_binary_download` (default false for offline / intranet).
+        let allow_binary_download = merged_settings
+            .global_lsp_settings
+            .as_ref()
+            .and_then(|settings| settings.allow_binary_download)
+            .unwrap_or(false);
         let options = NodeBinaryOptions {
             allow_path_lookup: !settings.ignore_system_version.unwrap_or(false),
-            allow_binary_download: true,
+            allow_binary_download,
             use_paths: settings.path.as_ref().map(|node_path| {
                 let node_path = PathBuf::from(shellexpand::tilde(node_path).as_ref());
                 let npm_path = settings

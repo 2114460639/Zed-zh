@@ -44960,6 +44960,7 @@ async fn test_inlay_hints_request_timeout(cx: &mut TestAppContext) {
                     button: Some(true),
                     notifications: None,
                     semantic_token_rules: None,
+                    allow_binary_download: None,
                 });
             });
         });
@@ -45064,6 +45065,7 @@ async fn test_inlay_hints_request_timeout(cx: &mut TestAppContext) {
                     button: Some(true),
                     notifications: None,
                     semantic_token_rules: None,
+                    allow_binary_download: None,
                 });
             });
         });

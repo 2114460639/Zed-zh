@@ -149,6 +149,11 @@ pub struct GlobalLspSettings {
 
     /// Rules for highlighting semantic tokens.
     pub semantic_token_rules: SemanticTokenRules,
+    /// Whether Zed may download language servers (and the Node.js runtime used by npm-based
+    /// language servers) when a matching binary is not found locally.
+    ///
+    /// Default: `false` (offline / intranet friendly)
+    pub allow_binary_download: bool,
 }
 
 impl Default for GlobalLspSettings {
@@ -160,6 +165,7 @@ impl Default for GlobalLspSettings {
             max_buffer_size: 50 * 1024 * 1024,
             notifications: LspNotificationSettings::default(),
             semantic_token_rules: SemanticTokenRules::default(),
+            allow_binary_download: false,
         }
     }
 }
@@ -879,6 +885,12 @@ impl Settings for ProjectSettings {
                     .as_ref()
                     .unwrap()
                     .clone(),
+                allow_binary_download: content
+                    .global_lsp_settings
+                    .as_ref()
+                    .unwrap()
+                    .allow_binary_download
+                    .unwrap(),
             },
             dap: project
                 .dap

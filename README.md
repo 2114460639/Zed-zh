@@ -15,7 +15,8 @@ Zed 的简体中文定制分支，面向**内网 / 离线环境**的 AI IDE。�
 
 - 移除登录与账号体系、遥测、自动更新（含「检查更新」「发行说明」菜单）。
 - 移除外部链接与反馈入口、ACP 注册表刷新。
-- 扩展面板仅保留本地导入（从本地目录安装扩展），不访问扩展市场。
+- 扩展面板仅保留本地导入（从本地目录安装扩展），不访问扩展市场；`auto_install_extensions` 默认为空。
+- 默认禁止自动下载语言服务器与 Node：`global_lsp_settings.allow_binary_download` 默认 `false`，打开文件时不再访问 GitHub Releases、npm 仓库或 nodejs.org；需要时配置 `lsp.<server>.binary.path` 指向本地服务器，或把该项设为 `true`。
 - 模型通过 OpenAI 兼容接口配置，不依赖 Zed 官方账号。
 
 ### AI 与智能体
@@ -80,6 +81,7 @@ API Key 建议通过环境变量注入。
 | `agent.subagent_worktree_isolation` | `true` | 子智能体使用独立 git worktree |
 | `agent.tool_permissions.default` | `"confirm"` | 工具权限默认策略，可设为 `"allow"` 免确认 |
 | `git.worktree_directory` | `"../worktrees"` | 子智能体 worktree 存放目录（相对仓库上级目录） |
+| `global_lsp_settings.allow_binary_download` | `false` | 是否允许自动下载语言服务器与 Node（离线/内网保持 `false`） |
 
 ## 从源码构建
 
@@ -114,6 +116,7 @@ Windows（在 WSL / Linux 上交叉编译，绿色版 zip）：
 ```bash
 rustup target add x86_64-pc-windows-msvc
 cargo install cargo-xwin --locked
+# cargo-xwin 下载的 MSVC STL 要求 Clang 19+（Ubuntu 22.04 可从 apt.llvm.org 安装 clang-19 / lld-19 / llvm-19）
 sudo apt install clang lld llvm
 
 # D3D11 着色器需 fxc.exe 预编译；交叉编译时下载 gpui 仓库对应摘要的预编译产物
