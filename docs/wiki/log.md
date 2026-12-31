@@ -3,6 +3,8 @@
 > 只追加、不修改历史。可用 `grep "^## \[" docs/wiki/log.md | tail -5` 看最近记录。
 > 前缀格式：`## [YYYY-MM-DD] <init|feat|fix|query|lint|chore> | <简述>`
 
+## [2026-12-31] feat | 发布 v1.1.2：`assets/settings/default.json` 中 Write、总指挥（orchestrator）、Ask 三个默认 profile 的 `ask_user` 由 `false` 改为 `true`，总指挥指令补充「信息不足或需要用户做关键决策时用 ask_user 提问并等待回答，不要只在文字里提问后结束回合」；`ask_user` 工具原本已实现并在 `Thread::add_default_tools` 注册（`crates/agent/src/tools/ask_user_tool.rs`，通过 elicitation 卡片在对话中呈现选项/输入框，回答作为工具结果返回后继续回合），只是被 profile 白名单禁用。重建 Linux tar.gz（102 MB）与 Windows zip（138 MB）
+
 ## [2026-12-30] fix | 发布 v1.1.1：上下文压缩空总结修复与排队消息改进。`Thread::stream_compaction` 增加最多 3 次尝试：详细提示词 → 简短中文提示词（`COMPACTION_FALLBACK_PROMPT`、关闭思考、按上下文余量计算的 `max_output_tokens`，默认 16k/上限 32k）→ 恢复模型默认思考；若仍只有思考内容则把思考文本作为总结保底；新增 `fallback_compaction_request`/`compaction_max_output_tokens`。排队消息默认 `steer: true`（自动引导），`MessageQueue::merge_into_last` + `ThreadView::add_or_merge_queued_message` 把思考期间多条输入合并为一条（空行分隔）。补 `SpawnAgentToolInput.background`/`AgentSettings` 新字段到测试初始化，`cargo test -p agent --lib compact`（48 通过）、`cargo test -p agent_ui --lib conversation_view`（280 通过）全绿；重建 Linux tar.gz（102 MB）与 Windows zip（138 MB）
 
 ## [2026-12-28] feat | 发布 v1.1.0：新增 Windows 绿色版（zip）与 Linux 发布构建；编辑预测菜单移除 Sign In / Learn More / View Docs 与 Zeta 推广文案，提供方列表新增「关闭」（`edit_predictions.provider = "none"`，设置页与状态栏菜单同步，补 `provider_none` 中英文案）；发布产物改用 `--release` + `.cargo/bundle-config.toml`（opt-level z、thin LTO、`--icf=safe`）并 strip，Linux tar.gz 102 MB（`zed-editor` 264 MB + `zed` 2.9 MB），Windows zip 138 MB（zed.exe 411 MB + cli.exe 3.4 MB）；README/RELEASE_NOTES 同步
