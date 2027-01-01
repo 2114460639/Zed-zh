@@ -718,6 +718,15 @@ impl AutoUpdater {
     ) -> Result<ReleaseAsset> {
         let http_client = this.read_with(cx, |this, _| this.client.http_client());
 
+        // 远程服务器：直接拼 github.com 的 Release 资产下载地址，绕开 api.github.com 的匿名限流
+        if asset == "zed-remote-server"
+            && let Some(version) = &version
+            && let Some(release_asset) =
+                remote_server_direct_release_asset(version, os, arch, http_client.clone()).await
+        {
+            return Ok(release_asset);
+        }
+
         // 从 GitHub Releases 拉取：指定版本时按 tag 查询，否则取最新 release
         let release = match version {
             Some(version) => {
@@ -1087,6 +1096,52 @@ async fn cleanup_remote_server_cache(
     Ok(())
 }
 
+/// 远程服务器的直接下载地址（不走 GitHub API）：按 `github.com/{repo}/releases/download/{tag}/{asset}`
+/// 拼接，返回 (去掉前导 v 的版本号, 候选地址列表)。
+fn remote_server_direct_urls(version: &Version, os: &str, arch: &str) -> (String, Vec<String>) {
+    let tag = release_tag(version);
+    let release_version = tag.strip_prefix('v').unwrap_or(&tag).to_string();
+    let urls = [
+        format!("zed-remote-server-{os}-{arch}.gz"),
+        format!("zed-remote-server-{os}-{arch}.zip"),
+    ]
+    .into_iter()
+    .map(|name| format!("https://github.com/{GITHUB_RELEASE_REPO}/releases/download/{tag}/{name}"))
+    .collect();
+    (release_version, urls)
+}
+
+/// 逐个探测候选的直接下载地址，返回第一个可用的资产；全部不可用时返回 None，
+/// 调用方会回退到 GitHub API 查询。
+async fn remote_server_direct_release_asset(
+    version: &Version,
+    os: &str,
+    arch: &str,
+    http_client: Arc<HttpClientWithUrl>,
+) -> Option<ReleaseAsset> {
+    let (release_version, urls) = remote_server_direct_urls(version, os, arch);
+    for url in urls {
+        match http_client.get(&url, Default::default(), true).await {
+            Ok(response) if response.status().is_success() => {
+                return Some(ReleaseAsset {
+                    version: release_version,
+                    url,
+                });
+            }
+            Ok(response) => {
+                log::warn!(
+                    "Auto Update: remote server asset probe {url} returned status {:?}",
+                    response.status()
+                );
+            }
+            Err(error) => {
+                log::warn!("Auto Update: remote server asset probe {url} failed: {error:#}");
+            }
+        }
+    }
+    None
+}
+
 /// 根据目标平台从 GitHub Release 资产列表中挑选匹配的安装包下载地址。
 ///
 /// 各平台资产命名约定（汉化版发布仓库）：
@@ -1448,6 +1503,24 @@ mod tests {
         // 汉化版版本号超前于上游发布线时，zed.dev 给空串、GitHub Release 正文缺失
         assert_eq!(super::select_release_notes("   ", Some("  ")), None);
         assert_eq!(super::select_release_notes("", None), None);
+    }
+
+    #[test]
+    fn test_remote_server_direct_urls_skip_github_api() {
+        let version = semver::Version::parse("1.33.0+stable.12.e71731b").unwrap();
+        let (release_version, urls) = super::remote_server_direct_urls(&version, "linux", "x86_64");
+        assert_eq!(release_version, "1.33.0");
+        assert_eq!(
+            urls,
+            vec![
+                format!(
+                    "https://github.com/{GITHUB_RELEASE_REPO}/releases/download/v1.33.0/zed-remote-server-linux-x86_64.gz"
+                ),
+                format!(
+                    "https://github.com/{GITHUB_RELEASE_REPO}/releases/download/v1.33.0/zed-remote-server-linux-x86_64.zip"
+                ),
+            ]
+        );
     }
 
     #[gpui::test]

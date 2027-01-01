@@ -1,5 +1,18 @@
 # Zed-zh 发布说明
 
+## v1.1.8
+
+修复「Open in WSL」在 GitHub API 匿名限流时报 403 失败的问题。
+
+### 修复
+
+- **WSL 远程连接不再依赖 GitHub API**：连接 WSL/SSH 远程时，下载 Linux 端 `zed-remote-server` 改为直接拼 `github.com` 的 Release 资产地址（`zed-remote-server-linux-x86_64.gz` / `.zip`），不再先请求 `api.github.com` 查询 Release，避免匿名访问被限流导致 `status error 403, API rate limit exceeded` 而连不上；直接地址不可用时才回退到 API 查询。
+
+### 下载
+
+- `zed-zh-linux-x86_64.tar.gz`：Linux x86_64 可执行文件（`zed-editor` 与 `zed` CLI）。
+- `zed-zh-windows-x86_64.zip`：Windows 绿色版（`zed.exe` 与 `cli.exe`），解压即用。
+
 ## v1.1.7
 
 修复 Windows 版通过 WSL 远程打开 WSL 内项目失败的问题。
