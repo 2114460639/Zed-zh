@@ -595,6 +595,10 @@ fn main() {
         debugger_ui::init(cx);
         debugger_tools::init(cx);
         client::init(&client, cx);
+        // Initializes the updater used to fetch the remote server binary when
+        // connecting to WSL/SSH remotes. Automatic update polling stays off
+        // unless `auto_update` is enabled in settings.
+        auto_update::init(client.clone(), cx);
         feature_flags::FeatureFlagStore::init(cx);
 
         let system_id = cx.foreground_executor().block_on(system_id).ok();

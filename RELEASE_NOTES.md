@@ -1,5 +1,18 @@
 # Zed-zh 发布说明
 
+## v1.1.7
+
+修复 Windows 版通过 WSL 远程打开 WSL 内项目失败的问题。
+
+### 修复
+
+- **WSL 远程连接**：Windows 版点「Open in WSL」打开 WSL 文件系统里的项目时，不再报 `failed ensuring server binary: Downloading remote server binary ... auto-update not initialized`。原因是离线定制版没有初始化自动更新器，而连接 WSL/SSH 远程时下载并启动 Linux 端 `zed-remote-server` 依赖它。现在启动时重新初始化更新器（`auto_update` 设置默认仍为 `false`，不会在后台检查或安装更新），连接 WSL 时按当前版本从 GitHub Releases 下载 `zed-remote-server-linux-x86_64.gz` 并上传到 WSL 的 `~/.zed_server/` 运行。
+
+### 下载
+
+- `zed-zh-linux-x86_64.tar.gz`：Linux x86_64 可执行文件（`zed-editor` 与 `zed` CLI）。
+- `zed-zh-windows-x86_64.zip`：Windows 绿色版（`zed.exe` 与 `cli.exe`），解压即用。
+
 ## v1.1.6
 
 打开或选择新项目时自动进入新对话，空项目的「暂无对话」改为可点击的「新对话」按钮。
