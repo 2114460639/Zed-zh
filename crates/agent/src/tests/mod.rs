@@ -9420,6 +9420,200 @@ async fn test_queued_message_does_not_end_turn_without_boundary_flag(cx: &mut Te
 }
 
 #[gpui::test]
+async fn test_guidance_is_injected_into_running_turn(cx: &mut TestAppContext) {
+    init_test(cx);
+    always_allow_tools(cx);
+
+    let ThreadTest {
+        model,
+        fake,
+        thread,
+        ..
+    } = setup(cx, TestModel::Fake).await;
+
+    thread.update(cx, |thread, _cx| {
+        thread.add_tool(EchoTool);
+    });
+
+    let mut events = thread
+        .update(cx, |thread, cx| {
+            thread.send(ClientUserMessageId::new(), ["Use the echo tool"], cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    fake.send_last_event(
+        &model,
+        LanguageModelCompletionEvent::ToolUse(LanguageModelToolUse {
+            id: "tool_1".into(),
+            name: "echo".into(),
+            raw_input: r#"{"text": "hello"}"#.into(),
+            input: language_model::LanguageModelToolUseInput::Json(json!({"text": "hello"})),
+            is_input_complete: true,
+            thought_signature: None,
+        }),
+    );
+    fake.send_last_event(
+        &model,
+        LanguageModelCompletionEvent::Stop(StopReason::ToolUse),
+    );
+
+    // Queue guidance while the tool call step is still streaming.
+    let guidance_id = ClientUserMessageId::new();
+    thread.update(cx, |thread, cx| {
+        thread
+            .set_pending_guidance(
+                Some((
+                    guidance_id.clone(),
+                    vec![acp_v2::ContentBlock::Text(acp_v2::TextContent::new(
+                        "Also check the tests".to_string(),
+                    ))],
+                )),
+                util::paths::PathStyle::local(),
+                cx,
+            )
+            .expect("guidance content");
+    });
+
+    fake.end_last(&model);
+    cx.run_until_parked();
+
+    // The tool step finished, and instead of ending the turn the guidance was
+    // injected as a user message so the same turn kept going.
+    let mut continuation = fake.pending_completions();
+    assert_eq!(
+        continuation.len(),
+        1,
+        "the turn should continue with the guidance included: {continuation:?}"
+    );
+    let continuation = continuation.pop().unwrap();
+    let guidance_in_request = continuation.messages.iter().any(|message| {
+        message.role == Role::User
+            && message.content.iter().any(|content| match content {
+                MessageContent::Text(text) => text.contains("Also check the tests"),
+                _ => false,
+            })
+    });
+    assert!(
+        guidance_in_request,
+        "continuation request should include the guidance message: {:?}",
+        continuation.messages
+    );
+    assert!(
+        !thread.read_with(cx, |thread, _cx| thread.has_pending_guidance()),
+        "injected guidance should no longer be pending"
+    );
+
+    // Finish the turn naturally.
+    fake.send_last_text(&model, "All done");
+    fake.send_last_event(
+        &model,
+        LanguageModelCompletionEvent::Stop(StopReason::EndTurn),
+    );
+    fake.end_last(&model);
+
+    let all_events = collect_events_until_stop(&mut events, cx).await;
+    let guidance_events = all_events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Ok(ThreadEvent::UserMessage(message)) if message.id == guidance_id
+            )
+        })
+        .count();
+    assert_eq!(
+        guidance_events, 1,
+        "the UI should be told about the injected guidance message"
+    );
+    let stop_reasons = stop_events(all_events);
+    assert_eq!(
+        stop_reasons,
+        vec![acp_v2::StopReason::EndTurn],
+        "guidance should keep the turn running until the model finishes"
+    );
+}
+
+#[gpui::test]
+async fn test_guidance_after_final_reply_continues_turn(cx: &mut TestAppContext) {
+    init_test(cx);
+
+    let ThreadTest {
+        model,
+        fake,
+        thread,
+        ..
+    } = setup(cx, TestModel::Fake).await;
+
+    let mut events = thread
+        .update(cx, |thread, cx| {
+            thread.send(ClientUserMessageId::new(), ["Say hi"], cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+
+    fake.send_last_text(&model, "Hi there");
+    fake.send_last_event(
+        &model,
+        LanguageModelCompletionEvent::Stop(StopReason::EndTurn),
+    );
+
+    // Guidance arrives while the final reply is still streaming.
+    let guidance_id = ClientUserMessageId::new();
+    thread.update(cx, |thread, cx| {
+        thread
+            .set_pending_guidance(
+                Some((
+                    guidance_id.clone(),
+                    vec![acp_v2::ContentBlock::Text(acp_v2::TextContent::new(
+                        "One more thing".to_string(),
+                    ))],
+                )),
+                util::paths::PathStyle::local(),
+                cx,
+            )
+            .expect("guidance content");
+    });
+
+    fake.end_last(&model);
+    cx.run_until_parked();
+
+    let mut continuation = fake.pending_completions();
+    assert_eq!(
+        continuation.len(),
+        1,
+        "guidance should keep the turn running after a final reply: {continuation:?}"
+    );
+    let continuation = continuation.pop().unwrap();
+    let guidance_in_request = continuation.messages.iter().any(|message| {
+        message.role == Role::User
+            && message.content.iter().any(|content| match content {
+                MessageContent::Text(text) => text.contains("One more thing"),
+                _ => false,
+            })
+    });
+    assert!(
+        guidance_in_request,
+        "continuation request should include the guidance message: {:?}",
+        continuation.messages
+    );
+
+    fake.send_last_text(&model, "Done");
+    fake.send_last_event(
+        &model,
+        LanguageModelCompletionEvent::Stop(StopReason::EndTurn),
+    );
+    fake.end_last(&model);
+
+    let all_events = collect_events_until_stop(&mut events, cx).await;
+    assert_eq!(
+        stop_events(all_events),
+        vec![acp_v2::StopReason::EndTurn],
+        "the turn should stop only once, after the guidance is handled"
+    );
+}
+
+#[gpui::test]
 async fn test_streaming_tool_error_breaks_stream_loop_immediately(cx: &mut TestAppContext) {
     init_test(cx);
     always_allow_tools(cx);

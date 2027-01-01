@@ -329,6 +329,14 @@ pub enum UserMessageContent {
     Image(LanguageModelImage),
 }
 
+/// A message queued from the UI to be injected into the running turn at the
+/// next step boundary, keeping the turn (and its prompt ID) alive.
+#[derive(Debug, Clone)]
+struct PendingGuidance {
+    id: ClientUserMessageId,
+    content: Arc<[UserMessageContent]>,
+}
+
 impl UserMessage {
     pub fn to_markdown(&self) -> String {
         let mut markdown = String::new();
@@ -1395,9 +1403,13 @@ pub struct Thread {
     /// we run tools, report their results.
     running_turn: Option<RunningTurn>,
     /// When set, the current turn ends at the next message boundary instead of
-    /// running to completion. The UI sets this to deliver a "steering" queued
-    /// message mid-task; by default queued messages wait for the turn to finish.
+    /// running to completion.
     end_turn_at_next_boundary: bool,
+    /// Messages queued by the UI ("guide" delivery) to be injected into the
+    /// running turn at the next step boundary. Unlike a new prompt, injecting
+    /// guidance keeps the same turn running; the message is appended as a user
+    /// message and the model continues in the same turn.
+    pending_guidance: Vec<PendingGuidance>,
     pending_message: Option<AgentMessage>,
     pub(crate) tools: BTreeMap<SharedString, Arc<dyn AnyAgentTool>>,
     request_token_usage: HashMap<ClientUserMessageId, language_model::TokenUsage>,
@@ -1566,6 +1578,7 @@ impl Thread {
             user_store: project.read(cx).user_store(),
             running_turn: None,
             end_turn_at_next_boundary: false,
+            pending_guidance: Vec::new(),
             pending_message: None,
             tools: BTreeMap::default(),
             request_token_usage: HashMap::default(),
@@ -1946,6 +1959,7 @@ impl Thread {
             user_store: project.read(cx).user_store(),
             running_turn: None,
             end_turn_at_next_boundary: false,
+            pending_guidance: Vec::new(),
             pending_message: None,
             tools: BTreeMap::default(),
             request_token_usage: db_thread.request_token_usage.clone(),
@@ -2654,6 +2668,59 @@ impl Thread {
         self.end_turn_at_next_boundary
     }
 
+    /// Replaces the message that will be injected into the running turn at the
+    /// next step boundary ("guide" delivery). `None` clears any queued
+    /// guidance; only the message at the front of the UI queue is ever pending.
+    pub fn set_pending_guidance(
+        &mut self,
+        guidance: Option<(ClientUserMessageId, Vec<acp_v2::ContentBlock>)>,
+        path_style: PathStyle,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        match guidance {
+            Some((id, blocks)) => {
+                let content = blocks
+                    .into_iter()
+                    .map(|block| UserMessageContent::from_content_block(block, path_style))
+                    .collect::<Result<Arc<_>>>()?;
+                self.pending_guidance = vec![PendingGuidance { id, content }];
+            }
+            None => self.pending_guidance.clear(),
+        }
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn has_pending_guidance(&self) -> bool {
+        !self.pending_guidance.is_empty()
+    }
+
+    /// Appends queued guidance to the conversation as user messages and tells
+    /// the UI about them, so the model sees the guidance on its next step while
+    /// the same turn keeps running. Returns whether any guidance was injected.
+    fn inject_pending_guidance(
+        &mut self,
+        event_stream: &ThreadEventStream,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.pending_guidance.is_empty() {
+            return false;
+        }
+        for guidance in self.pending_guidance.drain(..) {
+            let message = UserMessage {
+                id: guidance.id,
+                content: guidance.content,
+            };
+            event_stream.send_user_message(&message);
+            self.messages.push(Arc::new(Message::User(message)));
+        }
+        self.retained_history_revision += 1;
+        self.updated_at = Utc::now();
+        self.clear_summary();
+        cx.notify();
+        true
+    }
+
     fn accumulate_token_usage(&mut self, update: language_model::TokenUsage) {
         let previous_accounted_usage = self.current_request_token_usage;
         let current_accounted_usage = TokenUsage {
@@ -3286,6 +3353,16 @@ impl Thread {
             if *cancellation_rx.borrow() {
                 return Ok(());
             }
+            // Guidance queued from the UI ("guide" delivery) is injected as a
+            // user message so the model sees it on this step, without ending
+            // the turn or starting a new prompt.
+            let injected_guidance = this.update(cx, |this, cx| {
+                this.inject_pending_guidance(event_stream, cx)
+            })?;
+            if injected_guidance {
+                intent = CompletionIntent::UserPrompt;
+                attempt = 0;
+            }
             // Re-read the model and refresh tools on each iteration so that
             // mid-turn changes (e.g. the user switches model, toggles tools,
             // or changes profile) take effect between tool-call rounds.
@@ -3570,7 +3647,16 @@ impl Thread {
                     }
                 })?;
             } else if end_turn {
-                return Ok(());
+                // The model finished its reply, but guidance arrived before the
+                // turn ended: keep the same turn running with it included.
+                let injected_guidance = this.update(cx, |this, cx| {
+                    this.inject_pending_guidance(event_stream, cx)
+                })?;
+                if !injected_guidance {
+                    return Ok(());
+                }
+                intent = CompletionIntent::UserPrompt;
+                attempt = 0;
             } else {
                 let end_at_boundary =
                     this.update(cx, |this, _| this.end_turn_at_next_boundary())?;

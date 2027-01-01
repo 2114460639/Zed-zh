@@ -5,14 +5,28 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct QueueEntryId(usize);
 
+/// How a queued message is delivered once it reaches the front of the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QueueDeliveryMode {
+    /// Inject the message into the running turn at the next step boundary,
+    /// keeping the same turn alive.
+    #[default]
+    Guide,
+    /// Wait for the agent to finish its current turn naturally, then send the
+    /// message as a new turn.
+    AfterTurn,
+}
+
 pub struct QueueEntry {
     pub id: QueueEntryId,
     pub content: Vec<acp_v2::ContentBlock>,
     pub tracked_buffers: Vec<Entity<Buffer>>,
-    /// When true, this message interrupts the agent at the next turn boundary
-    /// instead of waiting for generation to fully complete. Only the front
-    /// entry's value matters, since messages are delivered in FIFO order.
-    pub steer: bool,
+    /// How this message should be delivered. Only the front entry's mode
+    /// matters while it is queued, since messages are delivered in FIFO order.
+    pub mode: QueueDeliveryMode,
+    /// Stable client message ID used when the message is injected as guidance,
+    /// so the view can tell when the thread has delivered it.
+    pub guidance_id: acp_thread::ClientUserMessageId,
     pub editor: Entity<MessageEditor>,
     pub _subscription: Subscription,
 }
@@ -68,15 +82,24 @@ impl MessageQueue {
         self.entries.back().map(|entry| entry.id)
     }
 
-    /// Whether the next message should interrupt the agent at the next turn
-    /// boundary. Drives the native thread's boundary flag.
-    pub fn front_wants_steer(&self) -> bool {
-        self.entries.front().is_some_and(|entry| entry.steer)
+    /// Delivery mode of the message at the front of the queue, which is the
+    /// only entry that can be handed to the native thread as guidance.
+    pub fn front_mode(&self) -> Option<QueueDeliveryMode> {
+        self.entries.front().map(|entry| entry.mode)
     }
 
-    pub fn toggle_steer(&mut self, id: QueueEntryId) {
+    pub fn set_mode(&mut self, id: QueueEntryId, mode: QueueDeliveryMode) {
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
-            entry.steer = !entry.steer;
+            entry.mode = mode;
+        }
+    }
+
+    pub fn toggle_mode(&mut self, id: QueueEntryId) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
+            entry.mode = match entry.mode {
+                QueueDeliveryMode::Guide => QueueDeliveryMode::AfterTurn,
+                QueueDeliveryMode::AfterTurn => QueueDeliveryMode::Guide,
+            };
         }
     }
 

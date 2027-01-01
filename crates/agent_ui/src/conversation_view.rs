@@ -6133,7 +6133,7 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
-    async fn test_queued_message_steer_defaults_on_and_toggles(cx: &mut TestAppContext) {
+    async fn test_queued_message_guide_defaults_on_and_toggles(cx: &mut TestAppContext) {
         init_test(cx);
 
         let fs = FakeFs::new(cx.executor());
@@ -6147,7 +6147,7 @@ pub(crate) mod tests {
         add_to_workspace(conversation_view.clone(), cx);
         let native_thread = conversation_view
             .read_with(cx, |view, cx| view.as_native_thread(cx))
-            .expect("native steering target");
+            .expect("native guidance target");
 
         let id = active_thread(&conversation_view, cx).update_in(cx, |thread, window, cx| {
             thread.add_to_queue(
@@ -6162,32 +6162,70 @@ pub(crate) mod tests {
         });
         cx.run_until_parked();
 
-        // Default: steering is on, so the message interrupts the agent at the
-        // next boundary instead of waiting for end-of-generation.
+        // Default: the queued message uses "guide" delivery, which injects it
+        // into the running turn at the next step instead of waiting for the
+        // agent to finish.
         active_thread(&conversation_view, cx).read_with(cx, |thread, _cx| {
-            assert!(
-                thread.message_queue.front_wants_steer(),
-                "steering should default on"
+            assert_eq!(
+                thread.message_queue.front_mode(),
+                Some(QueueDeliveryMode::Guide),
+                "guide delivery should default on"
             );
         });
 
-        assert!(native_thread.read_with(cx, |thread, _| thread.end_turn_at_next_boundary()));
+        // Guidance is only handed to the native thread while a turn is
+        // generating; an idle thread has nothing pending.
+        assert!(!native_thread.read_with(cx, |thread, _| thread.has_pending_guidance()));
+
+        native_thread.update(cx, |thread, cx| {
+            thread
+                .set_pending_guidance(
+                    Some((
+                        acp_thread::ClientUserMessageId::new(),
+                        vec![acp_v2::ContentBlock::Text(acp_v2::TextContent::new(
+                            "guide".to_string(),
+                        ))],
+                    )),
+                    util::paths::PathStyle::local(),
+                    cx,
+                )
+                .expect("guidance content");
+        });
+        assert!(native_thread.read_with(cx, |thread, _| thread.has_pending_guidance()));
+        native_thread.update(cx, |thread, cx| {
+            thread
+                .set_pending_guidance(None, util::paths::PathStyle::local(), cx)
+                .expect("clear guidance");
+        });
+        assert!(!native_thread.read_with(cx, |thread, _| thread.has_pending_guidance()));
+
         active_thread(&conversation_view, cx).update(cx, |thread, cx| {
-            thread.message_queue.toggle_steer(id);
-            thread.sync_queue_flag_to_native_thread(cx);
+            thread.message_queue.toggle_mode(id);
+            thread.sync_queue_to_native_thread(cx);
         });
         active_thread(&conversation_view, cx).read_with(cx, |thread, _cx| {
-            assert!(
-                !thread.message_queue.front_wants_steer(),
-                "steering should be off after toggling"
+            assert_eq!(
+                thread.message_queue.front_mode(),
+                Some(QueueDeliveryMode::AfterTurn),
+                "mode should switch to after-turn"
             );
         });
-        assert!(!native_thread.read_with(cx, |thread, _| thread.end_turn_at_next_boundary()));
+        assert!(!native_thread.read_with(cx, |thread, _| thread.has_pending_guidance()));
+
         active_thread(&conversation_view, cx).update(cx, |thread, cx| {
-            thread.message_queue.toggle_steer(id);
-            thread.sync_queue_flag_to_native_thread(cx);
+            thread.message_queue.toggle_mode(id);
+            thread.sync_queue_to_native_thread(cx);
         });
-        assert!(native_thread.read_with(cx, |thread, _| thread.end_turn_at_next_boundary()));
+        active_thread(&conversation_view, cx).read_with(cx, |thread, _cx| {
+            assert_eq!(
+                thread.message_queue.front_mode(),
+                Some(QueueDeliveryMode::Guide),
+                "mode should switch back to guide"
+            );
+        });
+
+        // Content that cannot be converted into a user message is never handed
+        // to the native thread as guidance.
         active_thread(&conversation_view, cx).update(cx, |view, cx| {
             view.message_queue
                 .entry_by_id_mut(id)
@@ -6196,10 +6234,13 @@ pub(crate) mod tests {
                 "_future",
                 Default::default(),
             ))];
-            view.sync_queue_flag_to_native_thread(cx);
-            assert!(view.message_queue.front_wants_steer());
+            view.sync_queue_to_native_thread(cx);
+            assert_eq!(
+                view.message_queue.front_mode(),
+                Some(QueueDeliveryMode::Guide)
+            );
         });
-        assert!(!native_thread.read_with(cx, |thread, _| thread.end_turn_at_next_boundary()));
+        assert!(!native_thread.read_with(cx, |thread, _| thread.has_pending_guidance()));
     }
 
     #[gpui::test]
@@ -6242,7 +6283,10 @@ pub(crate) mod tests {
         assert_eq!(merged_text, "first\n\nsecond");
         active_thread(&conversation_view, cx).read_with(cx, |thread, _cx| {
             assert_eq!(thread.message_queue.len(), 1);
-            assert!(thread.message_queue.front_wants_steer());
+            assert_eq!(
+                thread.message_queue.front_mode(),
+                Some(QueueDeliveryMode::Guide)
+            );
         });
     }
 

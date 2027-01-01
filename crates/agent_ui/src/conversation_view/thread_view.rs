@@ -1063,7 +1063,12 @@ impl ThreadView {
 
         subscriptions.push(cx.observe(&thread, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&conversation, |_, _, cx| cx.notify()));
-        subscriptions.push(cx.subscribe(&thread, |this, _, event, cx| {
+        subscriptions.push(cx.subscribe(&thread, |this, thread, event, cx| {
+            if matches!(event, AcpThreadEvent::NewEntry) {
+                this.reconcile_delivered_guidance(&thread, cx);
+            } else if matches!(event, AcpThreadEvent::StatusChanged) {
+                this.sync_queue_to_native_thread(cx);
+            }
             if matches!(
                 event,
                 AcpThreadEvent::ToolAuthorizationRequested(_)
@@ -3136,7 +3141,7 @@ impl ThreadView {
                     editor.set_source_message(merged_content, window, cx);
                 });
             }
-            self.sync_queue_flag_to_native_thread(cx);
+            self.sync_queue_to_native_thread(cx);
             cx.notify();
             return;
         }
@@ -3183,11 +3188,12 @@ impl ThreadView {
             id,
             content,
             tracked_buffers,
-            steer: true,
+            mode: QueueDeliveryMode::Guide,
+            guidance_id: acp_thread::ClientUserMessageId::new(),
             editor,
             _subscription: subscription,
         });
-        self.sync_queue_flag_to_native_thread(cx);
+        self.sync_queue_to_native_thread(cx);
         cx.notify();
     }
 
@@ -3269,32 +3275,101 @@ impl ThreadView {
     ) -> Option<QueueEntry> {
         let removed = self.message_queue.remove(id);
         if removed.is_some() {
-            self.sync_queue_flag_to_native_thread(cx);
+            self.sync_queue_to_native_thread(cx);
         }
         removed
     }
 
-    fn toggle_queue_entry_steer(&mut self, id: QueueEntryId, cx: &mut Context<Self>) {
-        self.message_queue.toggle_steer(id);
-        self.sync_queue_flag_to_native_thread(cx);
+    fn set_queue_entry_mode(
+        &mut self,
+        id: QueueEntryId,
+        mode: QueueDeliveryMode,
+        cx: &mut Context<Self>,
+    ) {
+        self.message_queue.set_mode(id, mode);
+        self.sync_queue_to_native_thread(cx);
         cx.notify();
     }
 
-    pub fn sync_queue_flag_to_native_thread(&self, cx: &mut Context<Self>) {
-        if let Some(native_thread) = self.as_native_thread(cx) {
-            // By default queued messages wait for the turn to fully complete.
-            // Only a "steering" front message ends the turn at the next boundary.
-            let end_at_boundary = self.message_queue.front_wants_steer()
-                && self.message_queue.first().is_some_and(|entry| {
-                    self.thread
-                        .read(cx)
-                        .validate_prompt_content(&entry.content)
-                        .is_ok()
-                });
-            native_thread.update(cx, |thread, _| {
-                thread.set_end_turn_at_next_boundary(end_at_boundary);
-            });
+    fn toggle_queue_entry_mode(&mut self, id: QueueEntryId, cx: &mut Context<Self>) {
+        self.message_queue.toggle_mode(id);
+        self.sync_queue_to_native_thread(cx);
+        cx.notify();
+    }
+
+    /// Hands the front queued message to the native thread when it uses
+    /// "guide" delivery, or clears any queued guidance otherwise. Guidance is
+    /// only queued while a turn is generating; anything that can't be injected
+    /// is sent as a new turn once generation stops.
+    pub fn sync_queue_to_native_thread(&self, cx: &mut Context<Self>) {
+        let Some(native_thread) = self.as_native_thread(cx) else {
+            return;
+        };
+        let is_generating = self.thread.read(cx).status() == acp_thread::ThreadStatus::Generating;
+        let front_guidance = self.message_queue.first().and_then(|entry| {
+            if entry.mode != QueueDeliveryMode::Guide || !is_generating {
+                return None;
+            }
+            self.thread
+                .read(cx)
+                .validate_prompt_content(&entry.content)
+                .is_ok()
+                .then(|| (entry.guidance_id.clone(), entry.content.clone()))
+        });
+        let path_style = self.thread.read(cx).project().read(cx).path_style(cx);
+        native_thread.update(cx, |thread, cx| {
+            if let Err(error) = thread.set_pending_guidance(front_guidance, path_style, cx) {
+                log::debug!("Failed to queue guidance message: {error:#}");
+            }
+        });
+    }
+
+    /// Drops queued "guide" entries whose message the native thread has already
+    /// injected into the conversation, then re-syncs whatever is now in front.
+    fn reconcile_delivered_guidance(&mut self, thread: &Entity<AcpThread>, cx: &mut Context<Self>) {
+        if self.message_queue.is_empty() {
+            return;
         }
+        let delivered_ids: Vec<acp_thread::ClientUserMessageId> = thread
+            .read(cx)
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                AgentThreadEntry::UserMessage(message) => message.client_id.clone(),
+                _ => None,
+            })
+            .collect();
+        if delivered_ids.is_empty() {
+            return;
+        }
+        let delivered_entry_ids: Vec<QueueEntryId> = self
+            .message_queue
+            .iter()
+            .filter(|entry| {
+                entry.mode == QueueDeliveryMode::Guide && delivered_ids.contains(&entry.guidance_id)
+            })
+            .map(|entry| entry.id)
+            .collect();
+        if delivered_entry_ids.is_empty() {
+            return;
+        }
+        for id in delivered_entry_ids {
+            self.message_queue.remove(id);
+        }
+        self.sync_queue_to_native_thread(cx);
+        cx.notify();
+    }
+
+    /// Whether the given queued entry's guidance message is already part of the
+    /// conversation, in which case it must not be sent again.
+    fn queue_entry_already_delivered(&self, entry: &QueueEntry, cx: &App) -> bool {
+        self.thread.read(cx).entries().iter().any(|thread_entry| {
+            matches!(
+                thread_entry,
+                AgentThreadEntry::UserMessage(message)
+                    if message.client_id.as_ref() == Some(&entry.guidance_id)
+            )
+        })
     }
 
     fn validate_queued_entry(&mut self, id: QueueEntryId, cx: &mut Context<Self>) -> bool {
@@ -3363,7 +3438,14 @@ impl ThreadView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sync_queue_flag_to_native_thread(cx);
+        self.sync_queue_to_native_thread(cx);
+
+        // The native thread may have already injected this message as guidance;
+        // sending it again would duplicate it in the conversation.
+        if self.queue_entry_already_delivered(&entry, cx) {
+            cx.notify();
+            return;
+        }
 
         cx.emit(AcpThreadViewEvent::Interacted);
 
@@ -3399,7 +3481,7 @@ impl ThreadView {
             if let Err(error) = cancelled.await {
                 this.update(cx, |this, cx| {
                     this.message_queue.restore_after_failed_send(entry);
-                    this.sync_queue_flag_to_native_thread(cx);
+                    this.sync_queue_to_native_thread(cx);
                     cx.notify();
                 })
                 .log_err();
@@ -5179,7 +5261,7 @@ impl ThreadView {
 
     fn clear_queue(&mut self, cx: &mut Context<Self>) {
         self.message_queue.clear();
-        self.sync_queue_flag_to_native_thread(cx);
+        self.sync_queue_to_native_thread(cx);
         cx.notify();
     }
 
@@ -6162,36 +6244,42 @@ impl ThreadView {
         )
     }
 
-    fn render_queue_steer_button(
+    fn render_queue_mode_button(
         &self,
         entry_id: QueueEntryId,
         index: usize,
         is_next: bool,
-        steer_on: bool,
+        mode: QueueDeliveryMode,
+        selected: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let focus_handle = self.message_editor.focus_handle(cx);
+        let (id, label, tooltip) = match mode {
+            QueueDeliveryMode::Guide => (
+                "queue_mode_guide",
+                t!("agent_ui.thread_view.steer"),
+                t!("agent_ui.thread_view.steer_meta"),
+            ),
+            QueueDeliveryMode::AfterTurn => (
+                "queue_mode_after_turn",
+                t!("agent_ui.thread_view.queue_after_turn"),
+                t!("agent_ui.thread_view.queue_after_turn_meta"),
+            ),
+        };
 
-        Button::new(("steer", index), t!("agent_ui.thread_view.steer"))
+        Button::new((id, index), label)
             .label_size(LabelSize::Small)
-            .toggle_state(steer_on)
+            .toggle_state(selected)
             .selected_style(ButtonStyle::Tinted(TintColor::Accent))
-            .when(is_next, |this| {
+            .when(is_next && !selected, |this| {
                 this.key_binding(
                     KeyBinding::for_action_in(&ToggleSteerFirstQueuedMessage, &focus_handle, cx)
                         .map(|kb| kb.size(rems_from_px(12_f32))),
                 )
             })
-            .tooltip(move |_window, cx| {
-                Tooltip::with_meta(
-                    t!("agent_ui.thread_view.steer"),
-                    None,
-                    t!("agent_ui.thread_view.steer_meta"),
-                    cx,
-                )
-            })
+            .tooltip(Tooltip::text(tooltip))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.toggle_queue_entry_steer(entry_id, cx);
+                this.set_queue_entry_mode(entry_id, mode, cx);
             }))
     }
 
@@ -6223,7 +6311,7 @@ impl ThreadView {
 
                 let editor_focused = editor.focus_handle(cx).is_focused(_window);
                 let keybinding_size = rems_from_px(12_f32);
-                let steer_on = entry.steer;
+                let mode = entry.mode;
 
                 h_flex()
                     .group("queue_entry")
@@ -6276,8 +6364,21 @@ impl ThreadView {
                                     })),
                             )
                             .when(is_native, |row| {
-                                row.child(self.render_queue_steer_button(
-                                    entry_id, index, is_next, steer_on, cx,
+                                row.child(self.render_queue_mode_button(
+                                    entry_id,
+                                    index,
+                                    is_next,
+                                    QueueDeliveryMode::Guide,
+                                    mode == QueueDeliveryMode::Guide,
+                                    cx,
+                                ))
+                                .child(self.render_queue_mode_button(
+                                    entry_id,
+                                    index,
+                                    is_next,
+                                    QueueDeliveryMode::AfterTurn,
+                                    mode == QueueDeliveryMode::AfterTurn,
+                                    cx,
                                 ))
                             })
                             .child(
@@ -6356,8 +6457,21 @@ impl ThreadView {
                                     })),
                             )
                             .when(is_native, |row| {
-                                row.child(self.render_queue_steer_button(
-                                    entry_id, index, is_next, steer_on, cx,
+                                row.child(self.render_queue_mode_button(
+                                    entry_id,
+                                    index,
+                                    is_next,
+                                    QueueDeliveryMode::Guide,
+                                    mode == QueueDeliveryMode::Guide,
+                                    cx,
+                                ))
+                                .child(self.render_queue_mode_button(
+                                    entry_id,
+                                    index,
+                                    is_next,
+                                    QueueDeliveryMode::AfterTurn,
+                                    mode == QueueDeliveryMode::AfterTurn,
+                                    cx,
                                 ))
                             })
                             .child(
@@ -14980,7 +15094,7 @@ impl Render for ThreadView {
                         return;
                     }
                     if let Some(id) = this.message_queue.first_id() {
-                        this.toggle_queue_entry_steer(id, cx);
+                        this.toggle_queue_entry_mode(id, cx);
                     }
                 }),
             )

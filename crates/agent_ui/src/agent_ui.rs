@@ -347,8 +347,9 @@ actions!(
         RemoveFirstQueuedMessage,
         /// Edits the first message in the queue (the next one to be sent).
         EditFirstQueuedMessage,
-        /// Toggles steering for the first queued message: when on, it interrupts
-        /// the agent at its next step instead of waiting for it to finish.
+        /// Toggles how the first queued message is delivered: "guide" injects
+        /// it into the running turn at the next step, "after turn" waits for
+        /// the agent to finish its current turn and sends it as a new turn.
         ToggleSteerFirstQueuedMessage,
         /// Clears all messages from the queue.
         ClearMessageQueue,
