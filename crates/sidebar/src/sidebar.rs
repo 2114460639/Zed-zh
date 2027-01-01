@@ -121,6 +121,7 @@ enum SerializedSidebarView {
 #[derive(Clone, Copy)]
 enum NewEntryTarget {
     LastCreatedKind,
+    Thread,
     Terminal,
 }
 
@@ -1613,6 +1614,7 @@ impl Sidebar {
             let workspace = task.await?;
             this.update_in(cx, |this, window, cx| match target {
                 NewEntryTarget::LastCreatedKind => this.create_new_entry(&workspace, window, cx),
+                NewEntryTarget::Thread => this.create_new_thread(&workspace, window, cx),
                 NewEntryTarget::Terminal => this.create_new_terminal(&workspace, window, cx),
             })?;
             anyhow::Ok(())
@@ -2766,27 +2768,47 @@ impl Sidebar {
             .block_mouse_except_scroll();
 
         if !is_collapsed && !has_threads {
+            let key_for_new_thread = key.clone();
             v_flex()
                 .w_full()
                 .child(header)
                 .child(
-                    h_flex()
-                        .px_2()
-                        .pt_1()
-                        .pb_2()
-                        .gap(px(7.))
-                        .child(Icon::new(IconName::Circle).size(IconSize::Small).color(
-                            Color::Custom(cx.theme().colors().icon_placeholder.opacity(0.1)),
-                        ))
-                        .child(
-                            Label::new(t!("sidebar.project_header.no_threads_yet"))
-                                .size(LabelSize::Small)
-                                .color(Color::Placeholder),
-                        ),
+                    h_flex().px_2().pt_1().pb_2().child(
+                        Button::new(
+                            SharedString::from(format!(
+                                "{id_prefix}project-header-new-thread-empty-{ix}"
+                            )),
+                            t!("sidebar.project_header.new_thread_button"),
+                        )
+                        .style(ButtonStyle::Subtle)
+                        .size(ButtonSize::Compact)
+                        .full_width()
+                        .start_icon(Icon::new(IconName::Plus).size(IconSize::Small))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.create_new_thread_for_group(&key_for_new_thread, window, cx);
+                        })),
+                    ),
                 )
                 .into_any_element()
         } else {
             header.into_any_element()
+        }
+    }
+
+    /// Starts a new conversation in the given project group, opening its
+    /// workspace first when the project is not open in this window yet.
+    fn create_new_thread_for_group(
+        &mut self,
+        key: &ProjectGroupKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_group_expanded(key, true, cx);
+        self.selection = None;
+        if let Some(workspace) = self.workspace_for_group(key, cx) {
+            self.create_new_thread(&workspace, window, cx);
+        } else {
+            self.open_workspace_and_create_entry(key, NewEntryTarget::Thread, window, cx);
         }
     }
 

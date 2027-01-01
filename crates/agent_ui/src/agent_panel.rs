@@ -1947,6 +1947,26 @@ impl AgentPanel {
         self.activate_draft(focus, source, window, cx);
     }
 
+    /// Starts a new draft conversation when the panel has nothing to show yet
+    /// (no restored thread or terminal) and the workspace has an open project,
+    /// so opening or selecting a project lands in a ready conversation instead
+    /// of an empty panel. Returns whether a new thread was started.
+    pub fn ensure_new_thread_for_opened_project(
+        &mut self,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !matches!(self.base_view, BaseView::Uninitialized) {
+            return false;
+        }
+        if !self.has_open_project(cx) {
+            return false;
+        }
+        self.activate_new_thread(focus, AgentThreadSource::AgentPanel, window, cx);
+        true
+    }
+
     /// An empty draft holds nothing worth keeping thread-only, and a new thread
     /// should start on the defaults.
     fn reset_empty_thread_only_draft(
@@ -7857,6 +7877,57 @@ mod tests {
                     .any(|terminal| terminal.id == terminal_id),
                 "active terminal metadata should be restored into the loaded panel"
             );
+        });
+    }
+
+    #[gpui::test]
+    async fn test_ensure_new_thread_for_opened_project(cx: &mut TestAppContext) {
+        init_test(cx);
+        cx.update(|cx| {
+            agent::ThreadStore::init_global(cx);
+            TerminalThreadMetadataStore::init_global(cx);
+            language_model::LanguageModelRegistry::test(cx);
+        });
+
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree("/project", json!({ "file.txt": "" })).await;
+        cx.update(|cx| <dyn fs::Fs>::set_global(fs.clone(), cx));
+        let project = Project::test(fs.clone(), [Path::new("/project")], cx).await;
+
+        let multi_workspace =
+            cx.add_window(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace
+            .read_with(cx, |multi_workspace, _cx| {
+                multi_workspace.workspace().clone()
+            })
+            .unwrap();
+
+        let cx = &mut VisualTestContext::from_window(multi_workspace.into(), cx);
+        let panel = workspace.update_in(cx, |workspace, window, cx| {
+            cx.new(|cx| AgentPanel::new(workspace, window, cx))
+        });
+
+        // A freshly created panel has nothing to show yet.
+        panel.read_with(cx, |panel, cx| {
+            assert!(panel.active_conversation_view().is_none());
+            assert!(panel.has_open_project(cx));
+        });
+
+        // Opening a project starts a new draft conversation.
+        panel.update_in(cx, |panel, window, cx| {
+            assert!(panel.ensure_new_thread_for_opened_project(false, window, cx));
+        });
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, cx| {
+            let conversation = panel
+                .active_conversation_view()
+                .expect("a new conversation should be started");
+            assert!(conversation.read(cx).root_thread(cx).is_some());
+        });
+
+        // An already active conversation must not be replaced.
+        panel.update_in(cx, |panel, window, cx| {
+            assert!(!panel.ensure_new_thread_for_opened_project(false, window, cx));
         });
     }
 

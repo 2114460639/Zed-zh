@@ -821,6 +821,10 @@ fn ensure_agent_panel_for_workspace(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> Task<anyhow::Result<()>> {
+    // Only a workspace whose panel is being created right now should get an
+    // automatic new conversation; existing panels are left as the user left them.
+    let panel_was_missing = workspace.panel::<agent_ui::AgentPanel>(cx).is_none();
+    let workspace_entity_id = cx.entity().entity_id();
     let task = setup_or_teardown_ai_panel(workspace, window, cx, move |workspace, cx| {
         agent_ui::AgentPanel::load(workspace, cx)
     });
@@ -833,6 +837,25 @@ fn ensure_agent_panel_for_workspace(
             {
                 panel.update(cx, |panel, cx| {
                     panel.initialize_from_source_workspace_if_needed(source_workspace, window, cx);
+                });
+            }
+            if panel_was_missing
+                && let Some(panel) = workspace.panel::<agent_ui::AgentPanel>(cx)
+            {
+                // Selecting or opening a project should land in a new
+                // conversation rather than an empty panel. Focus the composer
+                // only when this workspace is the one currently shown.
+                let is_active_workspace = window
+                    .window_handle()
+                    .downcast::<workspace::MultiWorkspace>()
+                    .and_then(|handle| {
+                        handle.read(cx).ok().map(|multi_workspace| {
+                            multi_workspace.workspace().entity_id() == workspace_entity_id
+                        })
+                    })
+                    .unwrap_or(false);
+                panel.update(cx, |panel, cx| {
+                    panel.ensure_new_thread_for_opened_project(is_active_workspace, window, cx);
                 });
             }
         })

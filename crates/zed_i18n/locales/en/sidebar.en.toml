@@ -10,6 +10,7 @@ sidebar.project_header.remote_project = "Remote Project"
 sidebar.project_header.waiting_singular = "1 thread is waiting for confirmation"
 sidebar.project_header.waiting_plural = "%{count} threads are waiting for confirmation"
 sidebar.project_header.no_threads_yet = "No threads yet"
+sidebar.project_header.new_thread_button = "New Thread"
 
 sidebar.new_thread.tooltip = "Start New Agent Thread"
 sidebar.new_thread.start_button = "Start New Conversation"

@@ -10,6 +10,7 @@ sidebar.project_header.remote_project = "远程项目"
 sidebar.project_header.waiting_singular = "1 个对话正在等待确认"
 sidebar.project_header.waiting_plural = "%{count} 个对话正在等待确认"
 sidebar.project_header.no_threads_yet = "暂无对话"
+sidebar.project_header.new_thread_button = "新对话"
 
 sidebar.new_thread.tooltip = "开始新的智能体对话"
 sidebar.new_thread.start_button = "开始新对话"
