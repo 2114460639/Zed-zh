@@ -24,7 +24,7 @@ use gpui::{
 use parking_lot::RwLock;
 use serde_json::{Value, json};
 use settings::{Settings as _, SettingsStore};
-use tokio::io::AsyncWriteExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 use workspace::MultiWorkspace;
@@ -335,9 +335,10 @@ impl WebUiServer {
                         AgentThreadEntry::ContextCompaction(_) => ("compaction", None),
                         AgentThreadEntry::Elicitation(_) => ("elicitation", None),
                     };
+                    let markdown = strip_entry_heading(kind, &entry.to_markdown(cx));
                     let mut value = json!({
                         "kind": kind,
-                        "markdown": entry.to_markdown(cx),
+                        "markdown": markdown,
                     });
                     if let Some(label) = label {
                         value["label"] = json!(label);
@@ -700,6 +701,26 @@ impl WebUiServer {
     }
 }
 
+/// Drops the leading "## User" / "## Assistant" heading that
+/// `AgentThreadEntry::to_markdown` adds, so the web UI can style entries itself.
+fn strip_entry_heading(kind: &str, markdown: &str) -> String {
+    if !matches!(kind, "user" | "assistant") {
+        return markdown.to_string();
+    }
+    let mut lines = markdown.lines();
+    if let Some(first) = lines.next() {
+        let heading = first.trim();
+        if matches!(
+            heading,
+            "## User" | "## Assistant" | "## Agent" | "## System"
+        ) {
+            let rest: String = lines.collect::<Vec<_>>().join("\n");
+            return rest.trim_start_matches('\n').trim_end().to_string();
+        }
+    }
+    markdown.to_string()
+}
+
 fn parse_thread_id(value: &str) -> Option<ThreadId> {
     serde_json::from_value(Value::String(value.to_string())).ok()
 }
@@ -832,11 +853,25 @@ async fn handle_connection(stream: TcpStream, state: Arc<SharedState>) -> Result
     } else {
         ("404 Not Found", "text/plain; charset=utf-8", "Not Found")
     };
+    // Consume the HTTP request head before responding; closing a socket with
+    // unread request bytes pending makes Windows send RST, which can truncate
+    // the response.
+    let mut stream = stream;
+    let mut drained = Vec::new();
+    let mut chunk = [0u8; 2048];
+    while !drained.windows(4).any(|window| window == b"\r\n\r\n")
+        && drained.len() < 64 * 1024
+    {
+        match tokio::time::timeout(Duration::from_secs(2), stream.read(&mut chunk)).await {
+            Ok(Ok(0)) | Err(_) => break,
+            Ok(Ok(n)) => drained.extend_from_slice(&chunk[..n]),
+            Ok(Err(_)) => break,
+        }
+    }
     let header = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let mut stream = stream;
     stream.write_all(header.as_bytes()).await?;
     stream.write_all(body.as_bytes()).await?;
     stream.flush().await?;

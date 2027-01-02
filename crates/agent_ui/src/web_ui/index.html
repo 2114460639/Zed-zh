@@ -210,6 +210,9 @@ button, input, textarea { font: inherit; color: inherit; }
 .msg.tool .tool-label { color: var(--text); overflow-wrap: anywhere; }
 .msg.tool .tool-body { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .msg.system { align-self: stretch; color: var(--muted); font-size: 13px; border-left: 2px solid var(--border); padding-left: 10px; }
+details.thinking { margin: 0 0 8px; border: 1px solid var(--border); border-radius: 9px; padding: 6px 10px; background: var(--panel); color: var(--muted); font-size: 13px; }
+details.thinking summary { cursor: pointer; user-select: none; }
+details.thinking .md { margin-top: 6px; color: var(--text); }
 .banner { border-radius: 10px; padding: 8px 12px; font-size: 13px; }
 .banner.error { background: rgba(229, 83, 75, .12); border: 1px solid rgba(229, 83, 75, .4); color: #ffb3ae; }
 .typing .bubble { display: inline-flex; gap: 5px; padding: 6px 2px; }
@@ -448,6 +451,11 @@ button, input, textarea { font: inherit; color: inherit; }
   function renderMarkdown(source) {
     if (!source) return "";
     var src = String(source).replace(/\r\n?/g, "\n");
+    var thinkingBlocks = [];
+    src = src.replace(/<thinking>([\s\S]*?)<\/thinking>/g, function (_m, inner) {
+      thinkingBlocks.push(inner);
+      return "";
+    });
     var blocks = [];
     src = src.replace(/```([^\n`]*)\n([\s\S]*?)```/g, function (_m, lang, code) {
       blocks.push({ lang: String(lang || "").trim(), code: code });
@@ -537,6 +545,14 @@ button, input, textarea { font: inherit; color: inherit; }
         i++;
       }
       out += "<p>" + para.map(inline).join("<br>") + "</p>";
+    }
+    if (thinkingBlocks.length) {
+      var thinkingHtml = thinkingBlocks.map(function (inner) {
+        var text = inner.trim();
+        if (!text) return "";
+        return '<details class="thinking"><summary>思考过程</summary><div class="md">' + renderMarkdown(text) + "</div></details>";
+      }).join("");
+      out = thinkingHtml + out;
     }
     return out;
   }
