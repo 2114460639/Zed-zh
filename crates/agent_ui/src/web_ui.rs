@@ -3,10 +3,12 @@
 //!
 //! HTTP only serves the self-contained login/app page; after signing in with
 //! the configured password (`agent.web_ui_password`), every piece of data —
-//! thread list, streaming messages, tool calls, permission prompts — flows over
-//! a single WebSocket connection.
+//! project groups, thread list, streaming messages, tool calls, permission
+//! prompts, model / thinking / profile controls and settings — flows over a
+//! single WebSocket connection.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,19 +17,22 @@ use acp_thread::{
     ThreadStatus,
 };
 use agent_client_protocol::v2::schema as acp_v2;
-use agent_settings::AgentSettings;
+use agent_settings::{AgentProfile, AgentProfileId, AgentSettings};
 use anyhow::{Context as _, Result, bail};
+use fs::Fs;
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
-    App, AppContext as _, Context, Entity, Global, Subscription, Task, Window,
+    App, AppContext as _, AsyncWindowContext, Context, Entity, Global, ReadGlobal as _, Subscription,
+    Task, TaskExt as _, WeakEntity, Window,
 };
+use language_model::{LanguageModel, LanguageModelRegistry, SelectedModel};
 use parking_lot::RwLock;
 use serde_json::{Value, json};
-use settings::{Settings as _, SettingsStore};
+use settings::{LanguageModelSelection, Settings as _, SettingsStore, ToolPermissionMode};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
-use workspace::MultiWorkspace;
+use workspace::{MultiWorkspace, OpenMode, PathList};
 
 use crate::conversation_view::RootThreadUpdated;
 use crate::thread_metadata_store::{
@@ -39,7 +44,7 @@ const INDEX_HTML: &str = include_str!("web_ui/index.html");
 
 const FLUSH_DELAY: Duration = Duration::from_millis(120);
 
-struct GlobalWebUiServer(Entity<WebUiServer>);
+struct GlobalWebUiServer(#[allow(dead_code)] Entity<WebUiServer>);
 
 impl Global for GlobalWebUiServer {}
 
@@ -78,6 +83,7 @@ pub struct WebUiServer {
     dirty: HashSet<ThreadId>,
     flush_task: Option<Task<()>>,
     threads_dirty: bool,
+    meta_dirty: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -112,7 +118,13 @@ impl WebUiServer {
             ));
         }
         subscriptions.push(cx.observe_global::<SettingsStore>(|this, cx| {
+            this.meta_dirty = true;
             this.apply_settings(cx);
+            this.schedule_flush(cx);
+        }));
+        subscriptions.push(cx.observe(&LanguageModelRegistry::global(cx), |this, _registry, cx| {
+            this.meta_dirty = true;
+            this.schedule_flush(cx);
         }));
 
         cx.spawn(async move |this, cx| {
@@ -139,6 +151,7 @@ impl WebUiServer {
             dirty: HashSet::default(),
             flush_task: None,
             threads_dirty: false,
+            meta_dirty: false,
             _subscriptions: subscriptions,
         };
         server.start_listener(cx);
@@ -215,6 +228,10 @@ impl WebUiServer {
     fn flush(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<ThreadId> = self.dirty.drain().collect();
         let threads_dirty = std::mem::take(&mut self.threads_dirty);
+        let meta_dirty = std::mem::take(&mut self.meta_dirty);
+        if meta_dirty {
+            self.broadcast_meta(cx);
+        }
         if threads_dirty {
             self.broadcast_thread_list(cx);
         }
@@ -224,36 +241,187 @@ impl WebUiServer {
         }
     }
 
-    fn thread_list(&self, cx: &App) -> Vec<Value> {
-        let Some(store) = ThreadMetadataStore::try_global(cx) else {
-            return Vec::new();
+    // ---------------------------------------------------------------------
+    // Meta: models, profiles, settings
+    // ---------------------------------------------------------------------
+
+    fn meta_json(&self, cx: &App) -> Value {
+        let registry = LanguageModelRegistry::read_global(cx);
+        let mut providers = Vec::new();
+        for provider in registry.providers() {
+            if !provider.is_authenticated(cx) {
+                continue;
+            }
+            let models: Vec<Value> = provider
+                .provided_models(cx)
+                .iter()
+                .map(model_json)
+                .collect();
+            providers.push(json!({
+                "id": provider.id().0.to_string(),
+                "name": provider.name().0.to_string(),
+                "models": models,
+            }));
+        }
+
+        let profiles: Vec<Value> = AgentProfile::available_profiles(cx)
+            .iter()
+            .map(|(id, name)| json!({"id": id.as_str(), "name": name.to_string()}))
+            .collect();
+
+        let settings = AgentSettings::get_global(cx);
+        let settings_json = json!({
+            "web_ui_enabled": settings.web_ui_enabled,
+            "web_ui_port": settings.web_ui_port,
+            "web_ui_bind": settings.web_ui_bind,
+            "web_ui_password": settings.web_ui_password,
+            "default_model": settings.default_model.as_ref().map(|model| json!({
+                "provider": model.provider.0,
+                "model": model.model,
+            })),
+            "default_profile": settings.default_profile.as_str(),
+            "auto_save_edits": settings.auto_save_edits,
+            "auto_keep_edits": settings.auto_keep_edits,
+            "auto_generate_thread_titles": settings.auto_generate_thread_titles,
+            "show_turn_stats": settings.show_turn_stats,
+            "tool_permission_default": serde_json::to_value(settings.tool_permissions.default)
+                .unwrap_or(Value::Null),
+            "browser_cdp_url": settings.browser_cdp_url,
+            "quota_ai_parse": settings.quota_ai_parse,
+        });
+
+        json!({
+            "type": "meta",
+            "providers": providers,
+            "profiles": profiles,
+            "settings": settings_json,
+        })
+    }
+
+    fn broadcast_meta(&self, cx: &App) {
+        self.broadcast(self.meta_json(cx));
+    }
+
+    // ---------------------------------------------------------------------
+    // Thread list grouped by project
+    // ---------------------------------------------------------------------
+
+    fn thread_groups(&self, cx: &App) -> Vec<Value> {
+        struct Group {
+            name: String,
+            paths: Vec<String>,
+            open: bool,
+            latest: Option<chrono::DateTime<chrono::Utc>>,
+            threads: Vec<Value>,
+        }
+
+        let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+        let ensure_group = |groups: &mut BTreeMap<String, Group>, paths: &PathList, open: bool| -> String {
+            let path_vec: Vec<String> = paths
+                .paths()
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect();
+            let key = path_vec.join("\n");
+            let name = path_vec
+                .first()
+                .map(|path| {
+                    Path::new(path)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.clone())
+                })
+                .unwrap_or_else(|| "未命名项目".to_string());
+            let group = groups.entry(key.clone()).or_insert_with(|| Group {
+                name,
+                paths: path_vec,
+                open: false,
+                latest: None,
+                threads: Vec::new(),
+            });
+            group.open |= open;
+            key
         };
-        let store = store.read(cx);
-        let mut threads: Vec<Value> = store
-            .entries()
-            .filter(|meta| !meta.archived)
-            .map(|meta| {
-                json!({
+
+        if let Some(store) = ThreadMetadataStore::try_global(cx) {
+            let store = store.read(cx);
+            let mut entries: Vec<&ThreadMetadata> =
+                store.entries().filter(|meta| !meta.archived).collect();
+            entries.sort_by_key(|meta| {
+                std::cmp::Reverse(meta.interacted_at.unwrap_or(meta.updated_at))
+            });
+            for meta in entries {
+                let group_paths = if meta.main_worktree_paths().is_empty() {
+                    meta.folder_paths()
+                } else {
+                    meta.main_worktree_paths()
+                };
+                let key = ensure_group(&mut groups, group_paths, false);
+                let display_time = meta.interacted_at.unwrap_or(meta.updated_at);
+                let running = self.thread_status(&meta.thread_id, cx) == "generating";
+                let thread_json = json!({
                     "id": meta.thread_id.to_key_string(),
                     "title": meta.display_title().to_string(),
-                    "updated_at": meta.updated_at.to_rfc3339(),
+                    "updated_at": display_time.to_rfc3339(),
                     "folder_paths": folder_paths_json(meta),
                     "is_draft": meta.is_draft(),
-                    "running": self.thread_status(&meta.thread_id, cx) == "generating",
+                    "running": running,
+                });
+                if let Some(group) = groups.get_mut(&key) {
+                    group.threads.push(thread_json);
+                    if group.latest.is_none_or(|latest| display_time > latest) {
+                        group.latest = Some(display_time);
+                    }
+                }
+            }
+        }
+
+        // Include currently open projects even when they have no threads yet.
+        if let Some(app_state) = workspace::AppState::try_global(cx) {
+            let workspaces: Vec<WeakEntity<workspace::Workspace>> = app_state
+                .workspace_store
+                .read(cx)
+                .workspaces()
+                .cloned()
+                .collect();
+            for weak_workspace in workspaces {
+                let Some(workspace) = weak_workspace.upgrade() else {
+                    continue;
+                };
+                let root_paths = workspace.read_with(cx, |workspace, cx| workspace.root_paths(cx));
+                let paths = PathList::new(&root_paths);
+                if paths.is_empty() {
+                    continue;
+                }
+                ensure_group(&mut groups, &paths, true);
+            }
+        }
+
+        let mut sorted_groups: Vec<Group> = groups.into_values().collect();
+        sorted_groups.sort_by(|a, b| match (a.latest, b.latest) {
+            (Some(a_time), Some(b_time)) => b_time.cmp(&a_time),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.name.cmp(&b.name),
+        });
+
+        sorted_groups
+            .into_iter()
+            .map(|group| {
+                json!({
+                    "key": group.paths.join("\n"),
+                    "name": group.name,
+                    "paths": group.paths,
+                    "open": group.open,
+                    "threads": group.threads,
                 })
             })
-            .collect();
-        threads.sort_by(|a, b| {
-            b.get("updated_at")
-                .and_then(Value::as_str)
-                .cmp(&a.get("updated_at").and_then(Value::as_str))
-        });
-        threads
+            .collect()
     }
 
     fn broadcast_thread_list(&self, cx: &App) {
-        let threads = self.thread_list(cx);
-        self.broadcast(json!({"type": "threads", "threads": threads}));
+        let groups = self.thread_groups(cx);
+        self.broadcast(json!({"type": "threads", "groups": groups}));
     }
 
     fn thread_status(&self, thread_id: &ThreadId, cx: &App) -> &'static str {
@@ -292,6 +460,10 @@ impl WebUiServer {
         .flatten()
     }
 
+    // ---------------------------------------------------------------------
+    // Thread snapshot
+    // ---------------------------------------------------------------------
+
     fn thread_snapshot(&self, thread_id: ThreadId, cx: &App) -> Value {
         let metadata = ThreadMetadataStore::try_global(cx)
             .and_then(|store| store.read(cx).entry(thread_id).cloned());
@@ -314,7 +486,32 @@ impl WebUiServer {
                     .map(|(acp, _)| acp.clone())
             });
 
-        let (status, entries, pending_permissions, error) = if let Some(acp) = &acp {
+        let mut model_json_value: Option<Value> = None;
+        let mut profile_json_value: Option<Value> = None;
+        let mut thinking_json_value: Option<Value> = None;
+        if let Some(native) = cv
+            .as_ref()
+            .and_then(|cv| cv.read(cx).as_native_thread(cx))
+        {
+            let thread = native.read(cx);
+            model_json_value = thread.model().map(model_json);
+            let profile_id = thread.profile().clone();
+            let profile_name = AgentSettings::get_global(cx)
+                .profiles
+                .get(&profile_id)
+                .map(|profile| profile.name.to_string())
+                .unwrap_or_else(|| profile_id.as_str().to_string());
+            profile_json_value = Some(json!({
+                "id": profile_id.as_str(),
+                "name": profile_name,
+            }));
+            thinking_json_value = Some(json!({
+                "enabled": thread.thinking_enabled(),
+                "effort": thread.thinking_effort().cloned(),
+            }));
+        }
+
+        let (status, entries, pending_permissions, error, usage) = if let Some(acp) = &acp {
             let thread = acp.read(cx);
             let status = match thread.status() {
                 ThreadStatus::Generating => "generating",
@@ -381,11 +578,26 @@ impl WebUiServer {
             let error = thread
                 .local_execution_error()
                 .map(|error| format!("{error:#}"));
-            (status, entries, pending_permissions, error)
+            let usage = thread.token_usage().map(|usage| {
+                let ratio = match (usage.used_tokens, usage.max_tokens) {
+                    (Some(used), Some(max)) if max > 0 => {
+                        Some(used as f64 / max as f64)
+                    }
+                    _ => None,
+                };
+                json!({
+                    "used_tokens": usage.used_tokens,
+                    "max_tokens": usage.max_tokens,
+                    "input_tokens": usage.input_tokens,
+                    "output_tokens": usage.output_tokens,
+                    "ratio": ratio,
+                })
+            });
+            (status, entries, pending_permissions, error, usage)
         } else if cv.is_some() {
-            ("loading", Vec::new(), Vec::new(), None)
+            ("loading", Vec::new(), Vec::new(), None, None)
         } else {
-            ("idle", Vec::new(), Vec::new(), None)
+            ("idle", Vec::new(), Vec::new(), None, None)
         };
 
         json!({
@@ -397,8 +609,16 @@ impl WebUiServer {
             "pending_permissions": pending_permissions,
             "error": error,
             "updated_at": metadata.as_ref().map(|meta| meta.updated_at.to_rfc3339()),
+            "model": model_json_value,
+            "profile": profile_json_value,
+            "thinking": thinking_json_value,
+            "usage": usage,
         })
     }
+
+    // ---------------------------------------------------------------------
+    // Commands from the browser
+    // ---------------------------------------------------------------------
 
     fn handle_command(&mut self, command: Value, cx: &mut Context<Self>) {
         let kind = command
@@ -407,11 +627,27 @@ impl WebUiServer {
             .unwrap_or_default()
             .to_string();
         match kind.as_str() {
-            "list_threads" => {
-                let threads = self.thread_list(cx);
-                self.broadcast(json!({"type": "threads", "threads": threads}));
+            "init" => {
+                self.broadcast_meta(cx);
+                self.broadcast_thread_list(cx);
             }
-            "new_thread" => self.new_thread(cx),
+            "list_threads" => self.broadcast_thread_list(cx),
+            "get_meta" => self.broadcast_meta(cx),
+            "update_settings" => {
+                if let Some(patch) = command.get("settings").cloned() {
+                    self.update_settings(patch, cx);
+                }
+            }
+            "new_thread" => {
+                let paths = command.get("paths").and_then(Value::as_array).map(|paths| {
+                    paths
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                });
+                self.new_thread(paths, cx);
+            }
             "open_thread" => {
                 let Some(thread_id) = command
                     .get("thread_id")
@@ -443,16 +679,20 @@ impl WebUiServer {
                 self.send_message(thread_id, text, cx);
             }
             "cancel" => {
-                let Some(thread_id) = command
+                if let Some(thread_id) = command
                     .get("thread_id")
                     .and_then(Value::as_str)
                     .and_then(parse_thread_id)
-                else {
-                    return;
-                };
-                self.cancel_thread(thread_id, cx);
+                {
+                    self.cancel_thread(thread_id, cx);
+                }
             }
             "authorize" => self.authorize(command, cx),
+            "set_model" => self.set_model(command, cx),
+            "set_thinking" => self.set_thinking(command, cx),
+            "set_profile" => self.set_profile(command, cx),
+            "rename_thread" => self.rename_thread(command, cx),
+            "archive_thread" => self.archive_thread(command, cx),
             _ => {}
         }
     }
@@ -469,39 +709,110 @@ impl WebUiServer {
         }
     }
 
-    fn new_thread(&mut self, cx: &mut Context<Self>) {
-        let result = with_agent_panel_mut(cx, |panel, window, cx| {
-            if !panel.read(cx).has_open_project(cx) {
-                return None;
-            }
-            panel.update(cx, |panel, cx| {
-                panel.activate_new_thread(false, AgentThreadSource::AgentPanel, window, cx);
+    fn new_thread(&mut self, paths: Option<Vec<String>>, cx: &mut Context<Self>) {
+        let Some(handle) = cx
+            .windows()
+            .into_iter()
+            .find_map(|handle| handle.downcast::<MultiWorkspace>())
+        else {
+            self.broadcast(
+                json!({"type": "error", "message": "没有可用的 Zed 窗口，请先在桌面端打开 Zed"}),
+            );
+            return;
+        };
+
+        let Some(paths) = paths.filter(|paths| !paths.is_empty()) else {
+            // Start a new thread in the currently active project.
+            let result = with_agent_panel_mut(cx, |panel, window, cx| {
+                if !panel.read(cx).has_open_project(cx) {
+                    return None;
+                }
+                panel.update(cx, |panel, cx| {
+                    panel.activate_new_thread(false, AgentThreadSource::AgentPanel, window, cx);
+                });
+                panel
+                    .read(cx)
+                    .active_conversation_view()
+                    .cloned()
+                    .map(|cv| (cv.read(cx).thread_id, cv))
             });
-            panel
-                .read(cx)
-                .active_conversation_view()
-                .cloned()
-                .map(|cv| (cv.read(cx).thread_id, cv))
-        });
-        match result {
-            Some(Some((thread_id, cv))) => {
-                self.watch_conversation(thread_id, cv, cx);
-                let snapshot = self.thread_snapshot(thread_id, cx);
-                self.broadcast(json!({"type": "thread", "thread": snapshot}));
-                self.threads_dirty = true;
-                self.schedule_flush(cx);
-            }
-            Some(None) => {
-                self.broadcast(
+            match result {
+                Some(Some((thread_id, cv))) => self.on_new_thread_ready(thread_id, cv, cx),
+                Some(None) => self.broadcast(
                     json!({"type": "error", "message": "请先在桌面端打开一个项目，再新建对话"}),
-                );
-            }
-            None => {
-                self.broadcast(
+                ),
+                None => self.broadcast(
                     json!({"type": "error", "message": "没有可用的 Zed 窗口，请先在桌面端打开 Zed"}),
-                );
+                ),
             }
+            return;
+        };
+
+        // Start a new thread in the project that owns these folder paths.
+        let path_list = PathList::new(&paths);
+        let server = cx.entity().downgrade();
+        let started = handle.update(cx, |multi_workspace, window, cx| {
+            // If the project is already open, just activate its workspace.
+            let existing = multi_workspace
+                .workspaces()
+                .find(|workspace| {
+                    let workspace = workspace.read(cx);
+                    workspace.project().read(cx).is_local()
+                        && PathList::new(&workspace.root_paths(cx)) == path_list
+                })
+                .cloned();
+            if let Some(workspace) = existing {
+                multi_workspace.activate(workspace.clone(), None, window, cx);
+                cx.spawn_in(window, async move |_multi_workspace, cx| {
+                    ensure_panel_for_workspace(&workspace, cx).await?;
+                    start_thread_in_workspace_async(workspace, server, cx)?;
+                    anyhow::Ok(())
+                })
+                .detach_and_log_err(cx);
+                return true;
+            }
+            let open_task = multi_workspace.find_or_create_local_workspace(
+                path_list,
+                None,
+                None,
+                OpenMode::Activate,
+                None,
+                window,
+                cx,
+            );
+            cx.spawn_in(window, async move |multi_workspace, cx| {
+                let workspace = open_task.await?;
+                ensure_panel_for_workspace(&workspace, cx).await?;
+                let workspace_for_activate = workspace.clone();
+                multi_workspace.update_in(cx, |multi_workspace, window, cx| {
+                    multi_workspace.activate(workspace_for_activate, None, window, cx);
+                })?;
+                start_thread_in_workspace_async(workspace, server, cx)?;
+                anyhow::Ok(())
+            })
+            .detach_and_log_err(cx);
+            true
+        });
+        if !started.is_ok_and(|started| started) {
+            self.broadcast(
+                json!({"type": "error", "message": "没有可用的 Zed 窗口，请先在桌面端打开 Zed"}),
+            );
         }
+    }
+
+    fn on_new_thread_ready(
+        &mut self,
+        thread_id: ThreadId,
+        cv: Entity<ConversationView>,
+        cx: &mut Context<Self>,
+    ) {
+        self.watch_conversation(thread_id, cv, cx);
+        let snapshot = self.thread_snapshot(thread_id, cx);
+        // `opened` tells the web UI to switch to this thread even when it is
+        // an existing empty draft that was reused by `activate_new_thread`.
+        self.broadcast(json!({"type": "thread", "thread": snapshot, "opened": true}));
+        self.threads_dirty = true;
+        self.schedule_flush(cx);
     }
 
     /// Returns the conversation view for `thread_id`, loading it into the
@@ -520,6 +831,12 @@ impl WebUiServer {
         let Some(metadata) = metadata else {
             bail!("对话不存在");
         };
+        let group_paths = if metadata.main_worktree_paths().is_empty() {
+            PathList::new(metadata.folder_paths().paths())
+        } else {
+            PathList::new(metadata.main_worktree_paths().paths())
+        };
+        self.activate_workspace_for_paths(&group_paths, cx);
         let agent: Agent = metadata.agent_id.clone().into();
         let work_dirs = Some(metadata.folder_paths().clone());
         let loaded = with_agent_panel_mut(cx, |panel, window, cx| {
@@ -551,6 +868,31 @@ impl WebUiServer {
             Some(None) => bail!("请先在桌面端打开一个项目"),
             None => bail!("没有可用的 Zed 窗口，请先在桌面端打开 Zed"),
         }
+    }
+
+    /// Activates the workspace that owns `paths`, when it is already open in
+    /// some window, so the thread loads into the matching project.
+    fn activate_workspace_for_paths(&self, paths: &PathList, cx: &mut Context<Self>) {
+        let Some(handle) = cx
+            .windows()
+            .into_iter()
+            .find_map(|handle| handle.downcast::<MultiWorkspace>())
+        else {
+            return;
+        };
+        let _ = handle.update(cx, |multi_workspace, window, cx| {
+            let existing = multi_workspace
+                .workspaces()
+                .find(|workspace| {
+                    let workspace = workspace.read(cx);
+                    workspace.project().read(cx).is_local()
+                        && &PathList::new(&workspace.root_paths(cx)) == paths
+                })
+                .cloned();
+            if let Some(workspace) = existing {
+                multi_workspace.activate(workspace, None, window, cx);
+            }
+        });
     }
 
     fn watch_conversation(
@@ -699,6 +1041,286 @@ impl WebUiServer {
         }
         self.mark_thread_dirty(thread_id, cx);
     }
+
+    fn native_thread_for(
+        &mut self,
+        thread_id: ThreadId,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<agent::Thread>> {
+        let cv = self.ensure_conversation(thread_id, cx).ok()??;
+        cv.read(cx).as_native_thread(cx)
+    }
+
+    fn set_model(&mut self, command: Value, cx: &mut Context<Self>) {
+        let Some(thread_id) = command
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .and_then(parse_thread_id)
+        else {
+            return;
+        };
+        let Some(provider) = command.get("provider").and_then(Value::as_str) else {
+            return;
+        };
+        let Some(model_id) = command.get("model").and_then(Value::as_str) else {
+            return;
+        };
+        let Some(native) = self.native_thread_for(thread_id, cx) else {
+            return;
+        };
+        let selected = SelectedModel {
+            provider: provider.to_string().into(),
+            model: model_id.to_string().into(),
+        };
+        let model = LanguageModelRegistry::global(cx)
+            .update(cx, |registry, cx| registry.select_model(&selected, cx));
+        let Some(model) = model else {
+            self.broadcast(json!({"type": "error", "message": "找不到所选模型"}));
+            return;
+        };
+        native.update(cx, |thread, cx| thread.set_model(model, cx));
+        self.mark_thread_dirty(thread_id, cx);
+    }
+
+    fn set_thinking(&mut self, command: Value, cx: &mut Context<Self>) {
+        let Some(thread_id) = command
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .and_then(parse_thread_id)
+        else {
+            return;
+        };
+        let enabled = command
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let effort = command
+            .get("effort")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let Some(native) = self.native_thread_for(thread_id, cx) else {
+            return;
+        };
+        native.update(cx, |thread, cx| {
+            thread.set_thinking_enabled(enabled, cx);
+            thread.set_thinking_effort(effort, cx);
+        });
+        self.mark_thread_dirty(thread_id, cx);
+    }
+
+    fn set_profile(&mut self, command: Value, cx: &mut Context<Self>) {
+        let Some(thread_id) = command
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .and_then(parse_thread_id)
+        else {
+            return;
+        };
+        let Some(profile_id) = command.get("profile_id").and_then(Value::as_str) else {
+            return;
+        };
+        let Some(native) = self.native_thread_for(thread_id, cx) else {
+            return;
+        };
+        let profile_id = AgentProfileId(profile_id.to_string().into());
+        native.update(cx, |thread, cx| thread.set_profile(profile_id, cx));
+        self.mark_thread_dirty(thread_id, cx);
+    }
+
+    fn rename_thread(&mut self, command: Value, cx: &mut Context<Self>) {
+        let Some(thread_id) = command
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .and_then(parse_thread_id)
+        else {
+            return;
+        };
+        let Some(title) = command.get("title").and_then(Value::as_str) else {
+            return;
+        };
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        let Some(store) = ThreadMetadataStore::try_global(cx) else {
+            return;
+        };
+        store.update(cx, |store, cx| {
+            store.set_title_override(thread_id, title.into(), cx);
+        });
+        self.mark_thread_dirty(thread_id, cx);
+    }
+
+    fn archive_thread(&mut self, command: Value, cx: &mut Context<Self>) {
+        let Some(thread_id) = command
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .and_then(parse_thread_id)
+        else {
+            return;
+        };
+        let Some(store) = ThreadMetadataStore::try_global(cx) else {
+            return;
+        };
+        store.update(cx, |store, cx| {
+            store.archive(thread_id, None, cx);
+        });
+        self.watched_conversations.remove(&thread_id);
+        self.watched_threads.remove(&thread_id);
+        self.pending_sends.remove(&thread_id);
+        self.threads_dirty = true;
+        self.schedule_flush(cx);
+    }
+
+    fn update_settings(&mut self, patch: Value, cx: &mut Context<Self>) {
+        let patch = patch.clone();
+        SettingsStore::global(cx).update_settings_file(<dyn Fs>::global(cx), move |content, _| {
+            let Some(patch) = patch.as_object() else {
+                return;
+            };
+            let agent = content.agent.get_or_insert_default();
+            if let Some(value) = patch.get("web_ui_enabled").and_then(Value::as_bool) {
+                agent.web_ui_enabled = Some(value);
+            }
+            if let Some(value) = patch.get("web_ui_port").and_then(Value::as_u64) {
+                if (1..=65535).contains(&value) {
+                    agent.web_ui_port = Some(value as u16);
+                }
+            }
+            if let Some(value) = patch.get("web_ui_bind").and_then(Value::as_str) {
+                let value = value.trim();
+                if !value.is_empty() {
+                    agent.web_ui_bind = Some(value.to_string());
+                }
+            }
+            if let Some(value) = patch.get("web_ui_password").and_then(Value::as_str) {
+                let value = value.trim();
+                if !value.is_empty() {
+                    agent.web_ui_password = Some(value.to_string());
+                }
+            }
+            if let Some(value) = patch.get("default_profile").and_then(Value::as_str) {
+                agent.default_profile = Some(value.to_string().into());
+            }
+            if let Some(value) = patch.get("default_model") {
+                if value.is_null() {
+                    agent.default_model = None;
+                } else if let (Some(provider), Some(model)) = (
+                    value.get("provider").and_then(Value::as_str),
+                    value.get("model").and_then(Value::as_str),
+                ) {
+                    agent.default_model = Some(LanguageModelSelection {
+                        provider: provider.to_string().into(),
+                        model: model.to_string(),
+                        enable_thinking: false,
+                        effort: None,
+                        speed: None,
+                    });
+                }
+            }
+            if let Some(value) = patch.get("auto_save_edits").and_then(Value::as_bool) {
+                agent.auto_save_edits = Some(value);
+            }
+            if let Some(value) = patch.get("auto_keep_edits").and_then(Value::as_bool) {
+                agent.auto_keep_edits = Some(value);
+            }
+            if let Some(value) = patch
+                .get("auto_generate_thread_titles")
+                .and_then(Value::as_bool)
+            {
+                agent.auto_generate_thread_titles = Some(value);
+            }
+            if let Some(value) = patch.get("show_turn_stats").and_then(Value::as_bool) {
+                agent.show_turn_stats = Some(value);
+            }
+            if let Some(value) = patch.get("tool_permission_default").and_then(Value::as_str) {
+                if let Ok(mode) =
+                    serde_json::from_value::<ToolPermissionMode>(Value::String(value.to_string()))
+                {
+                    agent.tool_permissions.get_or_insert_default().default = Some(mode);
+                }
+            }
+            if let Some(value) = patch.get("browser_cdp_url").and_then(Value::as_str) {
+                agent.browser_cdp_url = Some(value.trim().to_string());
+            }
+            if let Some(value) = patch.get("quota_ai_parse").and_then(Value::as_bool) {
+                agent.quota_ai_parse = Some(value);
+            }
+        });
+    }
+}
+
+fn model_json(model: &LanguageModel) -> Value {
+    let effort_levels: Vec<Value> = model
+        .supported_effort_levels()
+        .iter()
+        .map(|level| {
+            json!({
+                "name": level.name.to_string(),
+                "value": level.value.to_string(),
+                "is_default": level.is_default,
+            })
+        })
+        .collect();
+    let supports_disabling_thinking = model.supports_disabling_thinking_at_effort(None)
+        || model
+            .supported_effort_levels()
+            .iter()
+            .any(|level| model.supports_disabling_thinking_at_effort(Some(level.value.as_ref())));
+    json!({
+        "provider": model.provider_id().0.to_string(),
+        "id": model.id().0.to_string(),
+        "name": model.name().0.to_string(),
+        "supports_thinking": model.supports_thinking(),
+        "supports_disabling_thinking": supports_disabling_thinking,
+        "effort_levels": effort_levels,
+    })
+}
+
+/// Starts a new draft conversation in `workspace` and reports it to the web UI.
+fn start_thread_in_workspace_async(
+    workspace: Entity<workspace::Workspace>,
+    server: WeakEntity<WebUiServer>,
+    cx: &mut AsyncWindowContext,
+) -> Result<()> {
+    let Some(panel) = workspace.read_with(cx, |workspace, cx| workspace.panel::<AgentPanel>(cx))
+    else {
+        bail!("该项目尚未加载 AI 面板");
+    };
+    workspace.update_in(cx, |_workspace, window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.activate_new_thread(false, AgentThreadSource::Sidebar, window, cx);
+        });
+    })?;
+    let Some((thread_id, cv)) = panel.read_with(cx, |panel, cx| {
+        panel
+            .active_conversation_view()
+            .cloned()
+            .map(|cv| (cv.read(cx).thread_id, cv))
+    }) else {
+        bail!("无法在该项目新建对话");
+    };
+    server.update(cx, |server, cx| {
+        server.on_new_thread_ready(thread_id, cv, cx);
+    })?;
+    Ok(())
+}
+
+/// Loads the agent panel into a freshly opened workspace when it is missing.
+async fn ensure_panel_for_workspace(
+    workspace: &Entity<workspace::Workspace>,
+    cx: &mut AsyncWindowContext,
+) -> Result<()> {
+    if workspace.read_with(cx, |workspace, cx| workspace.panel::<AgentPanel>(cx).is_some()) {
+        return Ok(());
+    }
+    let panel = AgentPanel::load(workspace.downgrade(), cx.clone()).await?;
+    workspace.update_in(cx, |workspace, window, cx| {
+        if workspace.panel::<AgentPanel>(cx).is_none() {
+            workspace.add_panel(panel, window, cx);
+        }
+    })?;
+    Ok(())
 }
 
 /// Drops the leading "## User" / "## Assistant" heading that
@@ -859,9 +1481,7 @@ async fn handle_connection(stream: TcpStream, state: Arc<SharedState>) -> Result
     let mut stream = stream;
     let mut drained = Vec::new();
     let mut chunk = [0u8; 2048];
-    while !drained.windows(4).any(|window| window == b"\r\n\r\n")
-        && drained.len() < 64 * 1024
-    {
+    while !drained.windows(4).any(|window| window == b"\r\n\r\n") && drained.len() < 64 * 1024 {
         match tokio::time::timeout(Duration::from_secs(2), stream.read(&mut chunk)).await {
             Ok(Ok(0)) | Err(_) => break,
             Ok(Ok(n)) => drained.extend_from_slice(&chunk[..n]),

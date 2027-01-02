@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f1115">
+<meta name="theme-color" content="#121418">
 <title>Zed Web UI</title>
 <style>
 :root {
-  --bg: #0f1115;
-  --panel: #15181e;
-  --panel-2: #1b1f27;
-  --border: #262b36;
+  --bg: #121418;
+  --sidebar: #17191e;
+  --panel: #1b1e24;
+  --panel-2: #21252d;
+  --border: #2a2f3a;
   --text: #e6e8ec;
   --muted: #8b93a3;
   --accent: #4f8cff;
@@ -28,12 +29,15 @@ html, body {
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.55;
   -webkit-text-size-adjust: 100%;
 }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { background: none; border: none; padding: 0; cursor: pointer; }
+svg { flex-shrink: 0; display: inline-block; vertical-align: middle; }
 .hidden { display: none !important; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: .9em; background: rgba(255, 255, 255, .08); padding: 1px 5px; border-radius: 4px; }
 
 /* ---------- login ---------- */
 .login-screen {
@@ -84,12 +88,30 @@ button, input, textarea { font: inherit; color: inherit; }
 .login-card input:focus { border-color: var(--accent); }
 .login-card .error { color: var(--danger); font-size: 13px; min-height: 18px; }
 
-/* ---------- layout ---------- */
+/* ---------- buttons ---------- */
+.btn {
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  padding: 7px 14px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  transition: background .15s ease, border-color .15s ease;
+}
+.btn:hover { border-color: #3a4152; background: #262b36; }
+.btn.primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
+.btn.primary:hover { background: var(--accent); border-color: var(--accent); }
+.btn.primary:disabled { opacity: .5; cursor: default; }
+.btn.danger { background: rgba(229, 83, 75, .16); border-color: rgba(229, 83, 75, .5); color: #ffb3ae; }
+.btn.danger:hover { background: rgba(229, 83, 75, .26); }
+.btn.danger-outline { background: transparent; border-color: rgba(229, 83, 75, .45); color: #ffb3ae; }
+
+/* ---------- app layout ---------- */
 .app { display: flex; height: 100dvh; width: 100%; overflow: hidden; }
 .sidebar {
-  width: 280px;
+  width: 288px;
   flex-shrink: 0;
-  background: var(--panel);
+  background: var(--sidebar);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -100,75 +122,179 @@ button, input, textarea { font: inherit; color: inherit; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px;
-  border-bottom: 1px solid var(--border);
+  padding: 12px 10px 8px 12px;
 }
-.brand { font-weight: 700; font-size: 16px; letter-spacing: .2px; }
-.thread-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
-.thread-item {
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  padding: 9px 10px;
-  cursor: pointer;
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; letter-spacing: .2px; }
+.logo-mini {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--accent), #7a5cff);
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.thread-item:hover { background: var(--panel-2); }
-.thread-item.active { background: #1c2740; border-color: #2c3f66; }
-.thread-item-title {
+  align-items: center;
+  justify-content: center;
+  color: #fff;
   font-size: 14px;
-  white-space: nowrap;
+  font-weight: 700;
+}
+.head-actions { display: flex; align-items: center; gap: 2px; }
+.icon-btn {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.icon-btn:hover { background: var(--panel-2); color: var(--text); }
+
+.project-list { flex: 1; overflow-y: auto; padding: 2px 8px 12px; min-height: 0; }
+.sidebar-empty { color: var(--muted); font-size: 13px; padding: 18px 10px; text-align: center; }
+.project-group { margin-bottom: 4px; }
+.group-head { display: flex; align-items: center; gap: 2px; padding: 2px 0; }
+.group-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 13.5px;
+  text-align: left;
+}
+.group-toggle:hover { background: var(--panel-2); }
+.group-toggle .chev { color: var(--muted); transition: transform .15s ease; display: inline-flex; }
+.group-toggle.collapsed .chev { transform: rotate(-90deg); }
+.group-toggle .folder { color: var(--muted); display: inline-flex; }
+.group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-add {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: var(--muted);
+  opacity: .5;
+  flex-shrink: 0;
+}
+.group-head:hover .group-add, .group-add:focus-visible { opacity: 1; }
+.group-add:hover { background: var(--panel-2); color: var(--text); }
+.group-threads { display: flex; flex-direction: column; gap: 1px; padding-left: 10px; }
+.group-empty { padding: 4px 8px 6px 26px; color: var(--muted); font-size: 12.5px; }
+.thread-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  min-height: 32px;
+}
+.thread-row:hover { background: var(--panel-2); }
+.thread-row.active { background: #1d2636; border-color: #2c3f66; }
+.thread-row .thread-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.thread-item-meta { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.thread-item.running .thread-item-title::after {
-  content: "";
+.thread-row .thread-time { font-size: 11.5px; color: var(--muted); flex-shrink: 0; }
+.thread-row .thread-actions { display: none; gap: 2px; flex-shrink: 0; }
+.thread-row:hover .thread-actions, .thread-row:focus-within .thread-actions { display: flex; }
+.thread-row:hover .thread-time, .thread-row:focus-within .thread-time { display: none; }
+.row-btn {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.row-btn:hover { background: #2a3140; color: var(--text); }
+.row-btn.danger:hover { color: #ff8a82; }
+.run-dot {
   display: inline-block;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: #38c172;
-  margin-left: 6px;
+  margin-left: 5px;
   vertical-align: middle;
   animation: pulse 1.2s infinite ease-in-out;
 }
+.thread-rename-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel-2);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 13.5px;
+  outline: none;
+}
+.sidebar-foot {
+  padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+}
+.new-chat-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  font-size: 13.5px;
+}
+.new-chat-btn:hover { border-color: #3a4152; background: #262b36; }
 .backdrop { display: none; }
 
-.main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+/* ---------- main / topbar ---------- */
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
 .topbar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
+  gap: 6px;
+  padding: 10px 12px;
+  min-height: 52px;
   border-bottom: 1px solid var(--border);
   background: var(--panel);
-  min-height: 52px;
 }
-.thread-title { flex: 1; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.icon-btn {
-  display: none;
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  width: 36px;
-  height: 36px;
-  font-size: 17px;
-  cursor: pointer;
+.thread-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: 2px;
 }
-.conn-status { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+.topbar-right { display: flex; align-items: center; gap: 2px; }
+.conn-status { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex-shrink: 0; margin-left: 6px; }
 .conn-status.online { background: #38c172; }
 .conn-status.connecting { background: #f0b429; }
 .conn-status.offline { background: var(--danger); }
+.mobile-only { display: none; }
 
+/* ---------- chat ---------- */
+.chat-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .messages {
   flex: 1;
   overflow-y: auto;
-  padding: 18px 16px 8px;
+  padding: 20px 18px 8px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -176,8 +302,23 @@ button, input, textarea { font: inherit; color: inherit; }
   overscroll-behavior: contain;
 }
 .empty { color: var(--muted); text-align: center; margin: 40px auto; font-size: 14px; }
+.empty-hero { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 32px 12px; }
+.logo-big {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--accent), #7a5cff);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 26px;
+  font-weight: 700;
+}
+.hero-title { font-size: 19px; font-weight: 600; }
+.hero-sub { color: var(--muted); font-size: 13px; margin-bottom: 6px; }
 .msg { max-width: 100%; }
-.msg.user { align-self: flex-end; max-width: 88%; }
+.msg.user { align-self: flex-end; max-width: min(88%, 720px); }
 .msg.user .bubble {
   background: var(--user-bubble);
   border: 1px solid #2b4a7f;
@@ -210,16 +351,32 @@ button, input, textarea { font: inherit; color: inherit; }
 .msg.tool .tool-label { color: var(--text); overflow-wrap: anywhere; }
 .msg.tool .tool-body { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .msg.system { align-self: stretch; color: var(--muted); font-size: 13px; border-left: 2px solid var(--border); padding-left: 10px; }
-details.thinking { margin: 0 0 8px; border: 1px solid var(--border); border-radius: 9px; padding: 6px 10px; background: var(--panel); color: var(--muted); font-size: 13px; }
+.msg.compaction { align-self: stretch; color: var(--muted); font-size: 12.5px; text-align: center; }
+.msg.compaction > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+}
+.msg.compaction .md { margin-top: 6px; text-align: left; }
+details.thinking {
+  margin: 0 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 10px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 13px;
+}
 details.thinking summary { cursor: pointer; user-select: none; }
 details.thinking .md { margin-top: 6px; color: var(--text); }
 .banner { border-radius: 10px; padding: 8px 12px; font-size: 13px; }
 .banner.error { background: rgba(229, 83, 75, .12); border: 1px solid rgba(229, 83, 75, .4); color: #ffb3ae; }
 .typing .bubble { display: inline-flex; gap: 5px; padding: 6px 2px; }
-.typing .dot {
-  width: 7px; height: 7px; border-radius: 50%; background: var(--muted);
-  animation: pulse 1.1s infinite ease-in-out;
-}
+.typing .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: pulse 1.1s infinite ease-in-out; }
 .typing .dot:nth-child(2) { animation-delay: .15s; }
 .typing .dot:nth-child(3) { animation-delay: .3s; }
 @keyframes pulse { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
@@ -234,13 +391,6 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
 .md blockquote { margin: .4em 0; padding-left: 10px; border-left: 3px solid var(--border); color: var(--muted); }
 .md hr { border: none; border-top: 1px solid var(--border); margin: .8em 0; }
 .md a { color: var(--accent); }
-.md code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-size: .9em;
-  background: rgba(255, 255, 255, .08);
-  padding: 1px 5px;
-  border-radius: 4px;
-}
 .md pre.code {
   margin: .5em 0;
   background: var(--code-bg);
@@ -259,6 +409,9 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
 /* ---------- permissions ---------- */
 .permission-bar { padding: 8px 14px 0; display: flex; flex-direction: column; gap: 8px; max-height: 42vh; overflow-y: auto; }
 .permission-card {
+  max-width: 920px;
+  width: 100%;
+  margin: 0 auto;
   background: var(--panel);
   border: 1px solid #4a3a1c;
   border-radius: 12px;
@@ -271,67 +424,211 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
 .permission-options { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* ---------- composer ---------- */
-.composer {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--border);
+.composer-wrap {
+  padding: 6px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(180deg, transparent, var(--bg) 30%);
+}
+.composer-card {
+  max-width: 920px;
+  margin: 0 auto;
   background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .25);
 }
-.composer textarea {
-  flex: 1;
-  min-height: 44px;
-  max-height: 40vh;
+.composer-card:focus-within { border-color: #35507e; }
+.composer-card textarea {
+  width: 100%;
+  min-height: 40px;
+  max-height: 36vh;
   resize: none;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--panel-2);
-  padding: 10px 12px;
+  border: none;
   outline: none;
-  font-size: 16px;
-  line-height: 1.45;
+  background: transparent;
+  padding: 6px 6px 2px;
+  font-size: 15px;
+  line-height: 1.5;
 }
-.composer textarea:focus { border-color: var(--accent); }
+.composer-card textarea::placeholder { color: var(--muted); }
+.composer-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.controls-left { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.controls-left::-webkit-scrollbar { display: none; }
+.ctl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  max-width: 220px;
+  flex-shrink: 0;
+}
+.ctl-btn:hover { background: var(--panel-2); color: var(--text); }
+.ctl-btn .ctl-label { overflow: hidden; text-overflow: ellipsis; }
+.controls-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.usage-ring { position: relative; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; }
+.usage-ring svg { width: 28px; height: 28px; transform: rotate(-90deg); }
+.usage-ring .ring-bg { stroke: var(--border); }
+.usage-ring .ring-fg { stroke-linecap: round; transition: stroke-dashoffset .3s ease; }
+.usage-ring .ring-text { position: absolute; font-size: 8.5px; color: var(--muted); line-height: 1; }
+.send-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-strong);
+  color: #fff;
+}
+.send-btn:hover { background: var(--accent); }
+.send-btn.stop { background: #3a2323; border: 1px solid rgba(229, 83, 75, .5); color: #ffb3ae; }
+.send-btn.stop:hover { background: #4a2a2a; }
 
-.btn {
-  border-radius: 10px;
+/* ---------- popup ---------- */
+.popup {
+  position: fixed;
+  z-index: 60;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, .5);
+  padding: 6px;
+  min-width: 220px;
+  max-width: min(92vw, 360px);
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.popup.sheet { left: 8px !important; right: 8px; bottom: 8px !important; top: auto !important; max-width: none; max-height: 55vh; }
+.popup-head { padding: 6px 8px 4px; font-size: 11.5px; color: var(--muted); letter-spacing: .4px; }
+.popup-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.popup-item:hover { background: var(--panel-2); }
+.popup-item.active { background: #1d2636; }
+.popup-item.disabled { color: var(--muted); cursor: default; }
+.popup-item.disabled:hover { background: transparent; }
+.popup-item .check { margin-left: auto; color: var(--accent); display: inline-flex; }
+.popup-item .sub { color: var(--muted); font-size: 12px; margin-left: auto; padding-left: 12px; }
+
+/* ---------- settings ---------- */
+.settings-view { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 18px 40px; }
+.settings-form { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+.settings-section {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.settings-section h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.settings-section .desc { margin: 0; color: var(--muted); font-size: 12.5px; }
+.field { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.field .field-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.field .field-label .name { font-size: 13.5px; }
+.field .field-label .hint, .hint { font-size: 12px; color: var(--muted); }
+.field input[type="text"], .field input[type="number"], .field input[type="password"], .field select {
+  width: 260px;
+  max-width: 48vw;
+  padding: 7px 10px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--panel-2);
-  padding: 8px 14px;
-  cursor: pointer;
-  font-size: 14px;
-  white-space: nowrap;
-  transition: background .15s ease, border-color .15s ease;
+  outline: none;
+  font-size: 13px;
 }
-.btn:hover { border-color: #3a4152; }
-.btn.primary { background: var(--accent-strong); border-color: var(--accent-strong); color: #fff; }
-.btn.primary:hover { background: var(--accent); }
-.btn.primary:disabled { opacity: .5; cursor: default; }
-.btn.danger { background: rgba(229, 83, 75, .16); border-color: rgba(229, 83, 75, .5); color: #ffb3ae; }
-.btn.danger-outline { background: transparent; border-color: rgba(229, 83, 75, .45); color: #ffb3ae; }
-.send-btn { height: 44px; padding: 0 16px; }
+.field input:focus, .field select:focus { border-color: var(--accent); }
+.switch { position: relative; display: inline-block; width: 38px; height: 22px; flex-shrink: 0; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch .slider { position: absolute; cursor: pointer; inset: 0; background: #3a3f4b; border-radius: 22px; transition: .15s; }
+.switch .slider:before { content: ""; position: absolute; height: 16px; width: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; }
+.switch input:checked + .slider { background: var(--accent-strong); }
+.switch input:checked + .slider:before { transform: translateX(16px); }
+.settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  position: sticky;
+  bottom: 0;
+  background: linear-gradient(180deg, transparent, var(--bg) 40%);
+  padding: 12px 0 4px;
+}
+.provider-list { display: flex; flex-direction: column; gap: 10px; }
+.provider-row { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; }
+.provider-name { font-weight: 600; min-width: 110px; flex-shrink: 0; }
+.model-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.model-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------- modal ---------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, .55);
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.modal {
+  width: 100%;
+  max-width: 380px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .5);
+}
+.modal h3 { margin: 0; font-size: 15px; }
+.modal p { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* ---------- toast ---------- */
 .toast {
   position: fixed;
   left: 50%;
-  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
-  background: #2a1e1e;
-  border: 1px solid rgba(229, 83, 75, .5);
-  color: #ffd3cf;
+  background: #1f2937;
+  border: 1px solid #33415a;
+  color: #dbe6ff;
   padding: 8px 14px;
   border-radius: 10px;
   font-size: 13px;
   max-width: min(90vw, 480px);
-  z-index: 40;
+  z-index: 80;
   box-shadow: 0 10px 30px rgba(0, 0, 0, .4);
 }
 
 /* ---------- mobile ---------- */
 @media (max-width: 820px) {
-  .icon-btn { display: inline-flex; align-items: center; justify-content: center; }
+  .mobile-only { display: inline-flex; }
   .sidebar {
     position: fixed;
     top: 0;
@@ -359,9 +656,15 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
   .topbar { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
   .messages { padding: 14px 12px 8px; gap: 12px; }
   .msg.user { max-width: 92%; }
-  .composer { padding-left: 10px; padding-right: 10px; gap: 6px; }
-  .send-btn { padding: 0 13px; }
+  .composer-wrap { padding-left: 8px; padding-right: 8px; }
+  .composer-card { padding: 6px 8px; }
   .permission-bar { padding: 8px 10px 0; }
+  .field { flex-direction: column; align-items: stretch; gap: 6px; }
+  .field input[type="text"], .field input[type="number"], .field input[type="password"], .field select { width: 100%; max-width: none; }
+  .settings-view { padding: 16px 12px 30px; }
+  .thread-row .thread-actions { display: flex; }
+  .thread-row .thread-time { display: none; }
+  .group-add { opacity: 1; }
 }
 </style>
 </head>
@@ -381,45 +684,125 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
 <div id="app" class="app hidden">
   <aside id="sidebar" class="sidebar">
     <div class="sidebar-head">
-      <span class="brand">Zed</span>
-      <button id="new-thread" class="btn primary">＋ 新对话</button>
+      <div class="brand"><div class="logo-mini">Z</div><span>Zed</span></div>
+      <div class="head-actions">
+        <button id="new-thread-global" class="icon-btn" data-icon="plus" title="在当前项目新建对话"></button>
+        <button id="open-settings" class="icon-btn" data-icon="gear" title="设置"></button>
+      </div>
     </div>
-    <div id="thread-list" class="thread-list"></div>
+    <div id="project-list" class="project-list"></div>
+    <div class="sidebar-foot">
+      <button id="new-thread-foot" class="new-chat-btn" data-icon="plus"><span>新对话</span></button>
+    </div>
   </aside>
   <div id="backdrop" class="backdrop"></div>
   <main class="main">
     <header class="topbar">
-      <button id="menu-btn" class="icon-btn" aria-label="对话列表">☰</button>
-      <div id="thread-title" class="thread-title">Zed Web UI</div>
-      <div id="conn-status" class="conn-status" title="连接状态"></div>
+      <button id="menu-btn" class="icon-btn mobile-only" data-icon="menu" aria-label="对话列表"></button>
+      <button id="back-btn" class="icon-btn hidden" data-icon="back" title="返回对话"></button>
+      <div id="thread-title" class="thread-title">Zed</div>
+      <div class="topbar-right">
+        <button id="topbar-new" class="icon-btn" data-icon="plus" title="新对话"></button>
+        <button id="topbar-settings" class="icon-btn" data-icon="gear" title="设置"></button>
+        <div id="conn-status" class="conn-status" title="连接状态"></div>
+      </div>
     </header>
-    <section id="messages" class="messages"></section>
-    <div id="permission-bar" class="permission-bar hidden"></div>
-    <footer class="composer">
-      <textarea id="input" rows="1" placeholder="给 AI 发送消息…"></textarea>
-      <button id="send-btn" class="btn primary send-btn">发送</button>
-      <button id="stop-btn" class="btn danger send-btn hidden">停止</button>
-    </footer>
+    <section id="chat-view" class="chat-view">
+      <section id="messages" class="messages"></section>
+      <div id="permission-bar" class="permission-bar hidden"></div>
+      <footer class="composer-wrap">
+        <div class="composer-card">
+          <textarea id="input" rows="1" placeholder="给 AI 发送消息…"></textarea>
+          <div class="composer-controls">
+            <div class="controls-left">
+              <button id="ctl-profile" class="ctl-btn" title="Profile"></button>
+              <button id="ctl-model" class="ctl-btn" title="模型"></button>
+              <button id="ctl-thinking" class="ctl-btn" title="思考强度"></button>
+            </div>
+            <div class="controls-right">
+              <div id="usage-ring" class="usage-ring"></div>
+              <button id="stop-btn" class="send-btn stop hidden" data-icon="stop" title="停止生成"></button>
+              <button id="send-btn" class="send-btn" data-icon="send" title="发送（Enter）"></button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </section>
+    <section id="settings-view" class="settings-view hidden">
+      <form id="settings-form" class="settings-form" autocomplete="off"></form>
+    </section>
   </main>
 </div>
+<div id="popup-root"></div>
+<div id="modal-root"></div>
+<div id="toast" class="toast hidden"></div>
 
 <script>
 (function () {
   "use strict";
 
   var $ = function (id) { return document.getElementById(id); };
-  var ws = null;
-  var password = "";
-  var loggedIn = false;
-  var reconnectTimer = null;
-  var reconnectDelay = 500;
-  var threads = [];
-  var currentThreadId = null;
-  var currentThread = null;
-  var pendingSend = null;
-  var awaitingNewThread = false;
-  var toastTimer = null;
   var STORAGE_KEY = "zed-webui-key";
+  var COLLAPSE_KEY = "zed-webui-collapsed";
+
+  var ICONS = {
+    plus: '<path d="M8 3v10M3 8h10"/>',
+    gear: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4"/>',
+    folder: '<path d="M1.5 4.2c0-.6.5-1.1 1.1-1.1h3l1.5 1.8h5.8c.6 0 1.1.5 1.1 1.1v5.8c0 .6-.5 1.1-1.1 1.1H2.6c-.6 0-1.1-.5-1.1-1.1z"/>',
+    chevron: '<path d="M3.5 6l4.5 4.5L12.5 6"/>',
+    pencil: '<path d="M2.2 13.8l.9-3 7.3-7.3 2.1 2.1-7.3 7.3z"/><path d="M9.6 4.3l2.1 2.1"/>',
+    trash: '<path d="M2.5 4.5h11M6 4.5V3h4v1.5M4.2 4.5l.6 9h6.4l.6-9"/>',
+    user: '<circle cx="8" cy="5.4" r="2.6"/><path d="M2.6 14c.5-2.7 2.7-4.3 5.4-4.3s4.9 1.6 5.4 4.3"/>',
+    cpu: '<rect x="3.2" y="3.2" width="9.6" height="9.6" rx="2"/><path d="M6 1.4V3.2M10 1.4V3.2M6 12.8v1.8M10 12.8v1.8M1.4 6H3.2M1.4 10H3.2M12.8 6h1.8M12.8 10h1.8"/>',
+    bulb: '<path d="M8 1.8a4.4 4.4 0 0 0-2.7 7.9v1.5h5.4V9.7A4.4 4.4 0 0 0 8 1.8z"/><path d="M6.1 13.6h3.8"/>',
+    send: '<path d="M8 13V3M4 7l4-4 4 4"/>',
+    stop: '<rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.4" fill="currentColor" stroke="none"/>',
+    back: '<path d="M10 3L5 8l5 5"/>',
+    check: '<path d="M3 8.5l3.2 3.2L13 4.8"/>',
+    menu: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>'
+  };
+
+  function icon(name, size) {
+    var s = size || 16;
+    return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
+  }
+
+  function hydrateIcons(root) {
+    var nodes = (root || document).querySelectorAll("[data-icon]");
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var name = el.getAttribute("data-icon");
+      var size = Number(el.getAttribute("data-size")) || 16;
+      el.innerHTML = icon(name, size) + el.innerHTML;
+      el.removeAttribute("data-icon");
+    }
+  }
+
+  // ---------- state ----------
+  var state = {
+    ws: null,
+    password: "",
+    loggedIn: false,
+    reconnectTimer: null,
+    reconnectDelay: 500,
+    meta: null,
+    modelChoices: [],
+    groups: [],
+    currentThreadId: null,
+    currentThread: null,
+    pendingSend: null,
+    awaitingNewThread: false,
+    initialOpenDone: false,
+    renamingId: null,
+    view: "chat",
+    settingsDirty: false
+  };
+
+  var collapsed = {};
+  try { collapsed = JSON.parse(localStorage.getItem(COLLAPSE_KEY) || "{}") || {}; } catch (_e) { collapsed = {}; }
+  function saveCollapsed() {
+    try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed)); } catch (_e) {}
+  }
 
   // ---------- helpers ----------
   function escapeHtml(value) {
@@ -428,6 +811,37 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     });
   }
 
+  function formatNumber(value) {
+    var n = Number(value);
+    if (isNaN(n)) return "0";
+    try { return n.toLocaleString("zh-CN"); } catch (_e) { return String(n); }
+  }
+
+  function relTime(iso) {
+    if (!iso) return "";
+    var date = new Date(iso);
+    if (isNaN(date.getTime())) return "";
+    var now = new Date();
+    var diff = (now.getTime() - date.getTime()) / 1000;
+    if (diff < 0) diff = 0;
+    if (diff < 60) return "刚刚";
+    if (diff < 3600) return Math.floor(diff / 60) + " 分钟前";
+    if (diff < 86400) return Math.floor(diff / 3600) + " 小时前";
+    if (diff < 86400 * 2) return "昨天";
+    if (diff < 86400 * 7) return Math.floor(diff / 86400) + " 天前";
+    if (date.getFullYear() === now.getFullYear()) return (date.getMonth() + 1) + "月" + date.getDate() + "日";
+    return date.getFullYear() + "/" + (date.getMonth() + 1) + "/" + date.getDate();
+  }
+
+  function toast(message) {
+    var el = $("toast");
+    el.textContent = message;
+    el.classList.remove("hidden");
+    if (toast._timer) clearTimeout(toast._timer);
+    toast._timer = setTimeout(function () { el.classList.add("hidden"); }, 3500);
+  }
+
+  // ---------- markdown ----------
   function renderInline(text) {
     var codes = [];
     text = text.replace(/`([^`\n]+)`/g, function (_m, code) {
@@ -448,7 +862,7 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     return text;
   }
 
-  function renderMarkdown(source) {
+  function renderMarkdown(source, keyPrefix) {
     if (!source) return "";
     var src = String(source).replace(/\r\n?/g, "\n");
     var thinkingBlocks = [];
@@ -547,61 +961,55 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
       out += "<p>" + para.map(inline).join("<br>") + "</p>";
     }
     if (thinkingBlocks.length) {
-      var thinkingHtml = thinkingBlocks.map(function (inner) {
+      var prefix = keyPrefix || "m";
+      var thinkingHtml = thinkingBlocks.map(function (inner, idx) {
         var text = inner.trim();
         if (!text) return "";
-        return '<details class="thinking"><summary>思考过程</summary><div class="md">' + renderMarkdown(text) + "</div></details>";
+        return '<details class="thinking" data-dk="' + prefix + "-t" + idx + '"><summary>思考过程</summary><div class="md">' + renderMarkdown(text, prefix + "-t" + idx) + "</div></details>";
       }).join("");
       out = thinkingHtml + out;
     }
     return out;
   }
 
-  function formatTime(iso) {
-    if (!iso) return "";
-    var date = new Date(iso);
-    if (isNaN(date.getTime())) return "";
-    function pad(n) { return n < 10 ? "0" + n : "" + n; }
-    var now = new Date();
-    var sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
-    if (sameDay) return pad(date.getHours()) + ":" + pad(date.getMinutes());
-    return pad(date.getMonth() + 1) + "-" + pad(date.getDate()) + " " + pad(date.getHours()) + ":" + pad(date.getMinutes());
+  function collectOpenDetails(box) {
+    var open = {};
+    var nodes = box.querySelectorAll("details[data-dk]");
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].open) open[nodes[i].getAttribute("data-dk")] = true;
+    }
+    return open;
   }
 
-  function toast(message) {
-    var el = document.querySelector(".toast");
-    if (!el) {
-      el = document.createElement("div");
-      el.className = "toast";
-      document.body.appendChild(el);
-    }
-    el.textContent = message;
-    el.classList.remove("hidden");
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.classList.add("hidden"); }, 3500);
+  function restoreOpenDetails(box, open) {
+    Object.keys(open).forEach(function (key) {
+      var el = box.querySelector('details[data-dk="' + key + '"]');
+      if (el) el.open = true;
+    });
   }
 
   // ---------- websocket ----------
-  function setStatus(state, title) {
+  function setStatus(cls, title) {
     var el = $("conn-status");
-    el.className = "conn-status " + state;
+    el.className = "conn-status " + cls;
     el.title = title || "";
   }
 
   function sendCmd(obj) {
-    if (ws && ws.readyState === 1) {
-      ws.send(JSON.stringify(obj));
+    if (state.ws && state.ws.readyState === 1) {
+      state.ws.send(JSON.stringify(obj));
     }
   }
 
   function connect() {
-    if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+    if (state.ws && (state.ws.readyState === 0 || state.ws.readyState === 1)) return;
     setStatus("connecting", "连接中…");
     var proto = location.protocol === "https:" ? "wss" : "ws";
-    ws = new WebSocket(proto + "://" + location.host + "/ws");
+    var ws = new WebSocket(proto + "://" + location.host + "/ws");
+    state.ws = ws;
     ws.onopen = function () {
-      reconnectDelay = 500;
-      if (password) ws.send(JSON.stringify({ type: "auth", password: password }));
+      state.reconnectDelay = 500;
+      if (state.password) ws.send(JSON.stringify({ type: "auth", password: state.password }));
     };
     ws.onmessage = function (event) {
       var msg;
@@ -610,133 +1018,288 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     };
     ws.onclose = function () {
       setStatus("offline", "已断开");
-      if (loggedIn) scheduleReconnect();
+      if (state.loggedIn) scheduleReconnect();
     };
     ws.onerror = function () {};
   }
 
   function scheduleReconnect() {
-    if (reconnectTimer) return;
-    reconnectTimer = setTimeout(function () {
-      reconnectTimer = null;
+    if (state.reconnectTimer) return;
+    state.reconnectTimer = setTimeout(function () {
+      state.reconnectTimer = null;
       connect();
-    }, reconnectDelay);
-    reconnectDelay = Math.min(reconnectDelay * 1.6, 8000);
+    }, state.reconnectDelay);
+    state.reconnectDelay = Math.min(state.reconnectDelay * 1.6, 8000);
   }
 
   function handleMessage(msg) {
     switch (msg.type) {
       case "auth_ok":
-        loggedIn = true;
+        state.loggedIn = true;
         setStatus("online", "已连接");
-        try { sessionStorage.setItem(STORAGE_KEY, password); } catch (_e) {}
+        try { sessionStorage.setItem(STORAGE_KEY, state.password); } catch (_e) {}
         $("login-error").textContent = "";
         $("login").classList.add("hidden");
         $("app").classList.remove("hidden");
-        sendCmd({ type: "list_threads" });
+        sendCmd({ type: "init" });
+        if (state.currentThreadId) {
+          sendCmd({ type: "open_thread", thread_id: state.currentThreadId });
+        }
         break;
       case "auth_error":
-        loggedIn = false;
-        password = "";
+        state.loggedIn = false;
+        state.password = "";
         try { sessionStorage.removeItem(STORAGE_KEY); } catch (_e) {}
         $("login").classList.remove("hidden");
         $("app").classList.add("hidden");
         $("login-error").textContent = (msg && msg.message) || "密钥错误";
         $("login-btn").disabled = false;
         $("login-btn").textContent = "进入";
-        if (ws) { try { ws.close(); } catch (_e) {} }
+        if (state.ws) { try { state.ws.close(); } catch (_e) {} }
+        break;
+      case "meta":
+        state.meta = msg;
+        if (state.view === "settings" && !state.settingsDirty) renderSettingsForm();
+        renderComposerControls();
         break;
       case "threads":
-        threads = msg.threads || [];
-        renderThreads();
-        if (!currentThreadId && !awaitingNewThread && threads.length > 0) {
-          openThread(threads[0].id);
+        state.groups = msg.groups || [];
+        renderSidebar();
+        if (!state.currentThreadId && !state.awaitingNewThread && !state.initialOpenDone) {
+          var first = firstThreadId();
+          if (first) {
+            state.initialOpenDone = true;
+            openThread(first);
+          } else if (state.view === "chat") {
+            renderEmptyState();
+          }
         }
         break;
       case "thread":
-        onThreadMessage(msg.thread);
+        onThreadMessage(msg.thread, !!msg.opened);
         break;
       case "error":
+        if (state.awaitingNewThread) {
+          state.awaitingNewThread = false;
+          if (!state.currentThreadId) renderEmptyState();
+        }
         toast((msg && msg.message) || "发生错误");
         break;
     }
   }
 
-  function onThreadMessage(thread) {
-    if (!thread || !thread.id) return;
-    if (awaitingNewThread) {
-      awaitingNewThread = false;
-      currentThreadId = thread.id;
+  // ---------- threads / sidebar ----------
+  function findGroup(key) {
+    for (var i = 0; i < state.groups.length; i++) {
+      if (state.groups[i].key === key) return state.groups[i];
     }
-    upsertThreadInList(thread);
-    if (thread.id === currentThreadId) {
-      currentThread = thread;
-      renderThread(thread);
-      updateTitle(thread);
-      renderThreads();
-      if (pendingSend) {
-        var text = pendingSend;
-        pendingSend = null;
-        sendCmd({ type: "send", thread_id: currentThreadId, text: text });
+    return null;
+  }
+
+  function findThreadMeta(id) {
+    for (var i = 0; i < state.groups.length; i++) {
+      var threads = state.groups[i].threads || [];
+      for (var j = 0; j < threads.length; j++) {
+        if (threads[j].id === id) return threads[j];
       }
+    }
+    return null;
+  }
+
+  function threadExists(id) {
+    return !!findThreadMeta(id);
+  }
+
+  function firstThreadId() {
+    for (var i = 0; i < state.groups.length; i++) {
+      var threads = state.groups[i].threads || [];
+      if (threads.length) return threads[0].id;
+    }
+    return null;
+  }
+
+  function currentGroupPaths() {
+    var id = state.currentThreadId;
+    if (!id) return null;
+    for (var i = 0; i < state.groups.length; i++) {
+      var threads = state.groups[i].threads || [];
+      for (var j = 0; j < threads.length; j++) {
+        if (threads[j].id === id) {
+          var paths = state.groups[i].paths || [];
+          return paths.length ? paths : null;
+        }
+      }
+    }
+    return null;
+  }
+
+  function renderSidebar() {
+    var list = $("project-list");
+    var groups = state.groups || [];
+    if (!groups.length) {
+      list.innerHTML = '<div class="sidebar-empty">暂无项目，请在桌面端打开一个项目</div>';
+      return;
+    }
+    var html = "";
+    groups.forEach(function (g) {
+      var key = g.key || "";
+      var threads = g.threads || [];
+      var hasActive = threads.some(function (t) { return t.id === state.currentThreadId; });
+      var isCollapsed = !!collapsed[key] && !hasActive;
+      html += '<div class="project-group">';
+      html += '<div class="group-head">';
+      html += '<button class="group-toggle' + (isCollapsed ? " collapsed" : "") + '" data-gkey="' + escapeHtml(key) + '" title="' + escapeHtml((g.paths || []).join("\n")) + '">' +
+        '<span class="chev">' + icon("chevron", 12) + '</span>' +
+        '<span class="folder">' + icon("folder", 14) + '</span>' +
+        '<span class="group-name">' + escapeHtml(g.name || "未命名项目") + '</span></button>';
+      html += '<button class="group-add" data-gadd="' + escapeHtml(key) + '" title="在 ' + escapeHtml(g.name || "该项目") + ' 新建对话">' + icon("plus", 14) + '</button>';
+      html += '</div>';
+      if (!isCollapsed) {
+        html += '<div class="group-threads">';
+        if (!threads.length) html += '<div class="group-empty">暂无对话</div>';
+        threads.forEach(function (t) {
+          if (state.renamingId === t.id) {
+            html += '<div class="thread-row active" data-id="' + escapeHtml(t.id) + '">' +
+              '<input class="thread-rename-input" id="rename-input" value="' + escapeHtml(t.title || "") + '" maxlength="120">' +
+              "</div>";
+            return;
+          }
+          var active = t.id === state.currentThreadId ? " active" : "";
+          html += '<div class="thread-row' + active + '" data-id="' + escapeHtml(t.id) + '" title="' + escapeHtml(t.title || "新对话") + '">' +
+            '<div class="thread-title">' + escapeHtml(t.title || "新对话") + (t.running ? '<span class="run-dot"></span>' : "") + "</div>" +
+            '<div class="thread-time">' + escapeHtml(relTime(t.updated_at)) + "</div>" +
+            '<div class="thread-actions">' +
+              '<button class="row-btn" data-act="rename" data-id="' + escapeHtml(t.id) + '" title="重命名">' + icon("pencil", 13) + "</button>" +
+              '<button class="row-btn danger" data-act="archive" data-id="' + escapeHtml(t.id) + '" title="删除">' + icon("trash", 13) + "</button>" +
+            "</div></div>";
+        });
+        html += "</div>";
+      }
+      html += "</div>";
+    });
+    list.innerHTML = html;
+    if (state.renamingId) {
+      var input = $("rename-input");
+      if (input) { input.focus(); input.select(); }
     }
   }
 
-  // ---------- rendering ----------
-  function upsertThreadInList(thread) {
-    var found = false;
-    for (var i = 0; i < threads.length; i++) {
-      if (threads[i].id === thread.id) {
-        found = true;
-        threads[i].title = thread.title || threads[i].title;
-        threads[i].running = thread.status === "generating";
-        if (thread.updated_at) threads[i].updated_at = thread.updated_at;
-        break;
+  function toggleGroup(key) {
+    if (collapsed[key]) delete collapsed[key];
+    else collapsed[key] = true;
+    saveCollapsed();
+    renderSidebar();
+  }
+
+  function startRename(id) {
+    state.renamingId = id;
+    closePopup();
+    renderSidebar();
+  }
+
+  function cancelRename() {
+    state.renamingId = null;
+    renderSidebar();
+  }
+
+  function commitRename(title) {
+    var id = state.renamingId;
+    if (!id) return;
+    state.renamingId = null;
+    title = String(title || "").trim();
+    if (title) {
+      var meta = findThreadMeta(id);
+      if (meta) meta.title = title;
+      sendCmd({ type: "rename_thread", thread_id: id, title: title });
+      if (state.currentThread && state.currentThread.id === id) {
+        state.currentThread.title = title;
+        updateTitle();
       }
     }
-    if (!found) {
-      threads.unshift({
-        id: thread.id,
-        title: thread.title || "新对话",
-        updated_at: thread.updated_at || new Date().toISOString(),
-        folder_paths: thread.folder_paths || [],
-        is_draft: false,
-        running: thread.status === "generating"
-      });
-    }
-    threads.sort(function (a, b) {
-      return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+    renderSidebar();
+  }
+
+  function confirmArchive(id) {
+    var meta = findThreadMeta(id);
+    var title = (meta && meta.title) || "新对话";
+    openModal({
+      title: "删除对话",
+      message: "确定删除对话「" + title + "」吗？删除后它会在桌面端和 Web UI 中归档。",
+      confirmLabel: "删除",
+      danger: true,
+      onConfirm: function () {
+        sendCmd({ type: "archive_thread", thread_id: id });
+        for (var i = 0; i < state.groups.length; i++) {
+          var threads = state.groups[i].threads || [];
+          state.groups[i].threads = threads.filter(function (t) { return t.id !== id; });
+        }
+        if (state.currentThreadId === id) {
+          state.currentThreadId = null;
+          state.currentThread = null;
+          renderEmptyState();
+        }
+        renderSidebar();
+      }
     });
   }
 
-  function renderThreads() {
-    var list = $("thread-list");
-    list.innerHTML = threads.map(function (t) {
-      var active = t.id === currentThreadId ? " active" : "";
-      var running = t.running ? " running" : "";
-      var folder = (t.folder_paths && t.folder_paths[0]) || "";
-      var folderName = folder.split(/[\\/]/).filter(Boolean).pop() || "";
-      var meta = (folderName ? escapeHtml(folderName) + " · " : "") + escapeHtml(formatTime(t.updated_at));
-      return '<button class="thread-item' + active + running + '" data-id="' + escapeHtml(t.id) + '">' +
-        '<div class="thread-item-title">' + escapeHtml(t.title || "新对话") + "</div>" +
-        '<div class="thread-item-meta">' + meta + "</div></button>";
-    }).join("");
-    var items = list.querySelectorAll(".thread-item");
-    for (var i = 0; i < items.length; i++) {
-      items[i].addEventListener("click", function (ev) {
-        openThread(ev.currentTarget.getAttribute("data-id"));
-        closeSidebar();
-      });
+  // ---------- thread rendering ----------
+  function onThreadMessage(thread, opened) {
+    if (!thread || !thread.id) return;
+    if (state.awaitingNewThread && (opened || !threadExists(thread.id))) {
+      state.awaitingNewThread = false;
+      state.currentThreadId = thread.id;
+      state.initialOpenDone = true;
+    }
+    if (thread.id === state.currentThreadId) {
+      state.currentThread = thread;
+      renderThread(thread);
+      updateTitle();
+      renderComposerControls();
+      renderSidebar();
+      if (state.pendingSend) {
+        var text = state.pendingSend;
+        state.pendingSend = null;
+        sendCmd({ type: "send", thread_id: state.currentThreadId, text: text });
+      }
     }
   }
 
-  function updateTitle(thread) {
-    $("thread-title").textContent = (thread && thread.title) || "Zed Web UI";
+  function updateTitle() {
+    if (state.view === "settings") {
+      $("thread-title").textContent = "设置";
+      return;
+    }
+    if (state.awaitingNewThread) {
+      $("thread-title").textContent = "新对话";
+      return;
+    }
+    var t = state.currentThread;
+    if (t && t.title) $("thread-title").textContent = t.title;
+    else if (state.currentThreadId) $("thread-title").textContent = "新对话";
+    else $("thread-title").textContent = "Zed";
+  }
+
+  function renderEmptyState() {
+    var box = $("messages");
+    box.innerHTML = '<div class="empty-hero">' +
+      '<div class="logo-big">Z</div>' +
+      '<div class="hero-title">Zed Web UI</div>' +
+      '<div class="hero-sub">从左侧选择对话，或开始新对话</div>' +
+      '<button class="btn primary" id="hero-new">' + icon("plus", 14) + " 新对话</button>" +
+      "</div>";
+    var btn = $("hero-new");
+    if (btn) btn.addEventListener("click", function () { newThread(currentGroupPaths()); });
+    renderPermissions(null);
+    updateComposer(null);
+    renderComposerControls();
+    updateTitle();
   }
 
   function renderThread(thread) {
     var box = $("messages");
-    var nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+    var nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+    var openDetails = collectOpenDetails(box);
     var html = "";
     if (thread.error) {
       html += '<div class="banner error">' + escapeHtml(thread.error) + "</div>";
@@ -747,15 +1310,17 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     var entries = thread.entries || [];
     for (var i = 0; i < entries.length; i++) {
       var entry = entries[i];
-      var markdown = renderMarkdown(entry.markdown || "");
+      var markdown = renderMarkdown(entry.markdown || "", "e" + i);
       if (entry.kind === "user") {
         html += '<div class="msg user"><div class="bubble md">' + markdown + "</div></div>";
       } else if (entry.kind === "assistant") {
         html += '<div class="msg assistant"><div class="bubble md">' + markdown + "</div></div>";
       } else if (entry.kind === "tool") {
         var label = entry.label || "工具调用";
-        html += '<details class="msg tool"><summary><span class="tool-label">' + escapeHtml(label) + "</span></summary>" +
+        html += '<details class="msg tool" data-dk="tool-' + i + '"><summary><span class="tool-label">' + escapeHtml(label) + "</span></summary>" +
           '<div class="md tool-body">' + markdown + "</div></details>";
+      } else if (entry.kind === "compaction") {
+        html += '<div class="msg compaction"><span>上下文已压缩</span><div class="md">' + markdown + "</div></div>";
       } else {
         html += '<div class="msg system"><div class="md">' + markdown + "</div></div>";
       }
@@ -766,7 +1331,9 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     if (thread.status === "generating") {
       html += '<div class="msg assistant typing"><div class="bubble"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div></div>';
     }
+    if (!html) html = '<div class="empty">开始新的对话吧</div>';
     box.innerHTML = html;
+    restoreOpenDetails(box, openDetails);
     if (nearBottom) box.scrollTop = box.scrollHeight;
     renderPermissions(thread);
     updateComposer(thread);
@@ -799,7 +1366,7 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
         var btn = ev.currentTarget;
         sendCmd({
           type: "authorize",
-          thread_id: currentThreadId,
+          thread_id: state.currentThreadId,
           request_id: btn.getAttribute("data-request"),
           option_id: btn.getAttribute("data-option"),
           kind: btn.getAttribute("data-kind")
@@ -814,43 +1381,518 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     $("send-btn").classList.toggle("hidden", generating);
   }
 
+  // ---------- composer controls ----------
+  function findModelInfo(provider, model) {
+    var providers = (state.meta && state.meta.providers) || [];
+    for (var i = 0; i < providers.length; i++) {
+      var p = providers[i];
+      if (p.id !== provider) continue;
+      var models = p.models || [];
+      for (var j = 0; j < models.length; j++) {
+        if (models[j].id === model) return models[j];
+      }
+    }
+    return null;
+  }
+
+  function currentModelInfo(thread) {
+    if (thread && thread.model) return thread.model;
+    var s = state.meta && state.meta.settings;
+    if (s && s.default_model) return findModelInfo(s.default_model.provider, s.default_model.model);
+    return null;
+  }
+
+  function currentProfile(thread) {
+    var profiles = (state.meta && state.meta.profiles) || [];
+    var id = thread && thread.profile && thread.profile.id;
+    if (id) {
+      var found = null;
+      for (var i = 0; i < profiles.length; i++) if (profiles[i].id === id) found = profiles[i];
+      return { id: id, name: (thread.profile.name || (found && found.name) || id) };
+    }
+    var defId = state.meta && state.meta.settings && state.meta.settings.default_profile;
+    if (defId) {
+      var def = null;
+      for (var j = 0; j < profiles.length; j++) if (profiles[j].id === defId) def = profiles[j];
+      return { id: defId, name: (def && def.name) || defId };
+    }
+    return null;
+  }
+
+  function renderComposerControls() {
+    var thread = state.currentThread;
+    var model = currentModelInfo(thread);
+    var profile = currentProfile(thread);
+
+    $("ctl-profile").innerHTML = icon("user", 14) + '<span class="ctl-label">' + escapeHtml(profile ? profile.name : "Profile") + "</span>";
+    $("ctl-model").innerHTML = icon("cpu", 14) + '<span class="ctl-label">' + escapeHtml(model ? model.name : "选择模型") + "</span>";
+
+    var thinkText = "思考";
+    var thinking = thread && thread.thinking;
+    if (model && !model.supports_thinking) {
+      thinkText = "思考: 不支持";
+    } else if (thinking && !thinking.enabled) {
+      thinkText = "思考: 关";
+    } else if (thinking && thinking.effort) {
+      var levelName = thinking.effort;
+      var levels = (model && model.effort_levels) || [];
+      for (var i = 0; i < levels.length; i++) {
+        if (levels[i].value === thinking.effort) { levelName = levels[i].name; break; }
+      }
+      thinkText = "思考: " + levelName;
+    } else if (thinking) {
+      thinkText = "思考: 开";
+    }
+    $("ctl-thinking").innerHTML = icon("bulb", 14) + '<span class="ctl-label">' + escapeHtml(thinkText) + "</span>";
+    renderUsage(thread);
+  }
+
+  function renderUsage(thread) {
+    var el = $("usage-ring");
+    var usage = thread && thread.usage;
+    var pct = 0;
+    var hasUsage = !!(usage && usage.max_tokens && usage.used_tokens != null);
+    var title = "暂无上下文用量";
+    if (hasUsage) {
+      pct = Math.max(0, Math.min(100, Math.round((usage.used_tokens / usage.max_tokens) * 100)));
+      title = "上下文用量：" + formatNumber(usage.used_tokens) + " / " + formatNumber(usage.max_tokens) + " tokens（" + pct + "%）";
+      if (usage.input_tokens != null || usage.output_tokens != null) {
+        title += "\n输入 " + formatNumber(usage.input_tokens || 0) + " · 输出 " + formatNumber(usage.output_tokens || 0);
+      }
+    } else if (usage && usage.used_tokens != null) {
+      title = "已用 " + formatNumber(usage.used_tokens) + " tokens";
+    }
+    var r = 11;
+    var c = 2 * Math.PI * r;
+    var offset = c * (1 - pct / 100);
+    var color = pct >= 90 ? "#e5534b" : (pct >= 70 ? "#f0b429" : "#4f8cff");
+    el.title = title;
+    el.innerHTML = '<svg viewBox="0 0 28 28"><circle class="ring-bg" cx="14" cy="14" r="' + r + '" fill="none" stroke-width="2.5"></circle>' +
+      '<circle class="ring-fg" cx="14" cy="14" r="' + r + '" fill="none" stroke-width="2.5" stroke-dasharray="' + c.toFixed(2) + '" stroke-dashoffset="' + offset.toFixed(2) + '" style="stroke:' + color + '"></circle></svg>' +
+      '<span class="ring-text">' + (hasUsage ? pct + "%" : "") + "</span>";
+  }
+
+  // ---------- popup menus ----------
+  var popupEl = null;
+  var popupAnchor = null;
+
+  function onDocMouseDown(ev) {
+    if (popupEl && !popupEl.contains(ev.target)) closePopup();
+  }
+
+  function closePopup() {
+    if (popupEl) {
+      popupEl.remove();
+      popupEl = null;
+      popupAnchor = null;
+      document.removeEventListener("mousedown", onDocMouseDown, true);
+    }
+  }
+
+  function openMenu(anchor, items) {
+    closePopup();
+    var el = document.createElement("div");
+    el.className = "popup";
+    el.innerHTML = items.map(function (item, idx) {
+      if (item.header) return '<div class="popup-head">' + escapeHtml(item.header) + "</div>";
+      if (item.disabled) {
+        return '<div class="popup-item disabled"><span>' + escapeHtml(item.label) + "</span>" +
+          (item.sub ? '<span class="sub">' + escapeHtml(item.sub) + "</span>" : "") + "</div>";
+      }
+      return '<button class="popup-item' + (item.active ? " active" : "") + '" data-idx="' + idx + '">' +
+        "<span>" + escapeHtml(item.label) + "</span>" +
+        (item.sub ? '<span class="sub">' + escapeHtml(item.sub) + "</span>" : "") +
+        (item.active ? '<span class="check">' + icon("check", 14) + "</span>" : "") +
+        "</button>";
+    }).join("");
+    document.body.appendChild(el);
+    popupEl = el;
+    popupAnchor = anchor;
+    el.addEventListener("click", function (ev) {
+      var btn = ev.target.closest("[data-idx]");
+      if (!btn) return;
+      var item = items[Number(btn.getAttribute("data-idx"))];
+      closePopup();
+      if (item && item.onClick) item.onClick();
+    });
+    if (window.innerWidth <= 640) {
+      el.classList.add("sheet");
+    } else {
+      var rect = anchor.getBoundingClientRect();
+      var w = el.offsetWidth;
+      var h = el.offsetHeight;
+      var left = Math.min(Math.max(8, rect.left), window.innerWidth - w - 8);
+      var top = rect.top - h - 8;
+      if (top < 8) top = Math.min(rect.bottom + 8, window.innerHeight - h - 8);
+      el.style.left = Math.max(8, left) + "px";
+      el.style.top = Math.max(8, top) + "px";
+    }
+    document.addEventListener("mousedown", onDocMouseDown, true);
+  }
+
+  function toggleMenu(anchor, builder) {
+    if (popupEl && popupAnchor === anchor) {
+      closePopup();
+      return;
+    }
+    openMenu(anchor, builder());
+  }
+
+  function modelMenuItems() {
+    var thread = state.currentThread;
+    var providers = (state.meta && state.meta.providers) || [];
+    var items = [];
+    var cur = thread && thread.model;
+    var def = state.meta && state.meta.settings && state.meta.settings.default_model;
+    if (!providers.length) {
+      items.push({ disabled: true, label: "尚未配置可用的 AI 提供方" });
+      return items;
+    }
+    providers.forEach(function (p) {
+      items.push({ header: p.name });
+      (p.models || []).forEach(function (m) {
+        var active = cur ? (cur.provider === m.provider && cur.id === m.id)
+          : (def && def.provider === m.provider && def.model === m.id);
+        items.push({
+          label: m.name,
+          sub: m.supports_thinking ? "思考" : "",
+          active: !!active,
+          onClick: function () {
+            if (!state.currentThreadId) { toast("请先打开或新建一个对话"); return; }
+            sendCmd({ type: "set_model", thread_id: state.currentThreadId, provider: m.provider, model: m.id });
+          }
+        });
+      });
+    });
+    return items;
+  }
+
+  function sendThinking(enabled, effort) {
+    if (!state.currentThreadId) { toast("请先打开或新建一个对话"); return; }
+    sendCmd({ type: "set_thinking", thread_id: state.currentThreadId, enabled: enabled, effort: effort });
+  }
+
+  function thinkingMenuItems() {
+    var thread = state.currentThread;
+    var model = currentModelInfo(thread);
+    var thinking = (thread && thread.thinking) || null;
+    var items = [];
+    if (!model) return [{ disabled: true, label: "请先选择模型" }];
+    if (!model.supports_thinking) return [{ disabled: true, label: "当前模型不支持思考" }];
+    var enabled = thinking ? !!thinking.enabled : true;
+    var curEffort = thinking ? thinking.effort : null;
+    var levels = model.effort_levels || [];
+    if (model.supports_disabling_thinking) {
+      items.push({
+        label: "关闭思考",
+        active: !enabled,
+        onClick: function () { sendThinking(false, null); }
+      });
+    }
+    if (levels.length) {
+      if (items.length) items.push({ header: "思考强度" });
+      levels.forEach(function (lvl) {
+        items.push({
+          label: lvl.name + (lvl.is_default ? "（默认）" : ""),
+          active: enabled && (curEffort ? curEffort === lvl.value : !!lvl.is_default),
+          onClick: function () { sendThinking(true, lvl.value); }
+        });
+      });
+    } else if (!model.supports_disabling_thinking) {
+      items.push({
+        label: "开启思考",
+        active: enabled,
+        onClick: function () { sendThinking(true, null); }
+      });
+    }
+    return items;
+  }
+
+  function profileMenuItems() {
+    var profiles = (state.meta && state.meta.profiles) || [];
+    var cur = currentProfile(state.currentThread);
+    var items = profiles.map(function (p) {
+      return {
+        label: p.name,
+        sub: p.id,
+        active: !!(cur && cur.id === p.id),
+        onClick: function () {
+          if (!state.currentThreadId) { toast("请先打开或新建一个对话"); return; }
+          sendCmd({ type: "set_profile", thread_id: state.currentThreadId, profile_id: p.id });
+        }
+      };
+    });
+    if (!items.length) items.push({ disabled: true, label: "暂无可用 Profile" });
+    return items;
+  }
+
+  // ---------- settings ----------
+  function renderSettingsForm() {
+    var form = $("settings-form");
+    var meta = state.meta || {};
+    var s = meta.settings || {};
+    var providers = meta.providers || [];
+    var profiles = meta.profiles || [];
+
+    var modelChoices = [];
+    var modelOptions = '<option value="">跟随内置默认</option>';
+    providers.forEach(function (p) {
+      var models = p.models || [];
+      if (!models.length) return;
+      modelOptions += '<optgroup label="' + escapeHtml(p.name) + '">';
+      models.forEach(function (m) {
+        var idx = modelChoices.length;
+        modelChoices.push({ provider: p.id, model: m.id, label: m.name, providerName: p.name });
+        modelOptions += '<option value="' + idx + '">' + escapeHtml(m.name) + "</option>";
+      });
+      modelOptions += "</optgroup>";
+    });
+    var selectedModel = "";
+    if (s.default_model && s.default_model.provider && s.default_model.model) {
+      for (var i = 0; i < modelChoices.length; i++) {
+        if (modelChoices[i].provider === s.default_model.provider && modelChoices[i].model === s.default_model.model) {
+          selectedModel = String(i);
+          break;
+        }
+      }
+      if (selectedModel === "") {
+        var extraIdx = modelChoices.length;
+        modelChoices.push({ provider: s.default_model.provider, model: s.default_model.model, label: s.default_model.model, providerName: s.default_model.provider });
+        modelOptions += '<option value="' + extraIdx + '">' + escapeHtml(s.default_model.model) + "（当前设置）</option>";
+        selectedModel = String(extraIdx);
+      }
+    }
+    state.modelChoices = modelChoices;
+
+    var profileOptions = profiles.map(function (p) {
+      return '<option value="' + escapeHtml(p.id) + '"' + (s.default_profile === p.id ? " selected" : "") + ">" + escapeHtml(p.name) + "</option>";
+    }).join("");
+
+    var permOptions = [["confirm", "每次确认（推荐）"], ["allow", "自动允许"], ["deny", "自动拒绝"]].map(function (o) {
+      return '<option value="' + o[0] + '"' + (s.tool_permission_default === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
+    }).join("");
+
+    function toggleRow(id, checked, name, hint) {
+      return '<div class="field"><div class="field-label"><span class="name">' + name + "</span>" +
+        (hint ? '<span class="hint">' + hint + "</span>" : "") + "</div>" +
+        '<label class="switch"><input type="checkbox" id="' + id + '"' + (checked ? " checked" : "") + '><span class="slider"></span></label></div>';
+    }
+
+    var providersHtml = providers.length ? providers.map(function (p) {
+      var chips = (p.models || []).map(function (m) {
+        return '<span class="model-chip">' + escapeHtml(m.name) + "</span>";
+      }).join("");
+      return '<div class="provider-row"><div class="provider-name">' + escapeHtml(p.name) + "</div>" +
+        '<div class="model-chips">' + (chips || '<span class="hint">暂无可用模型</span>') + "</div></div>";
+    }).join("") : '<div class="hint">尚未配置任何可用的 AI 提供方</div>';
+
+    form.innerHTML =
+      '<div class="settings-section">' +
+        "<h2>Web UI</h2>" +
+        '<p class="desc">当前访问地址：<code>' + escapeHtml(location.origin) + "</code>。修改端口、监听地址或启用状态后服务会立即重启监听；修改密钥后，新连接需使用新密钥。</p>" +
+        toggleRow("set-web-enabled", s.web_ui_enabled !== false, "启用 Web UI", "关闭后当前页面会断开连接") +
+        '<div class="field"><div class="field-label"><span class="name">端口</span><span class="hint">默认 8642</span></div>' +
+          '<input type="number" id="set-web-port" min="1" max="65535" value="' + escapeHtml(String(s.web_ui_port == null ? 8642 : s.web_ui_port)) + '"></div>' +
+        '<div class="field"><div class="field-label"><span class="name">监听地址</span><span class="hint">0.0.0.0 允许局域网访问，127.0.0.1 仅本机</span></div>' +
+          '<input type="text" id="set-web-bind" value="' + escapeHtml(s.web_ui_bind || "0.0.0.0") + '"></div>' +
+        '<div class="field"><div class="field-label"><span class="name">访问密钥</span><span class="hint">留空则不修改；默认 zed-webui</span></div>' +
+          '<input type="password" id="set-web-password" placeholder="留空则不修改" autocomplete="new-password"></div>' +
+      "</div>" +
+      '<div class="settings-section">' +
+        "<h2>Agent 默认设置</h2>" +
+        '<div class="field"><div class="field-label"><span class="name">默认模型</span><span class="hint">新对话默认使用的模型</span></div>' +
+          '<select id="set-default-model">' + modelOptions + "</select></div>" +
+        '<div class="field"><div class="field-label"><span class="name">默认 Profile</span><span class="hint">新对话默认使用的智能体配置</span></div>' +
+          '<select id="set-default-profile">' + profileOptions + "</select></div>" +
+        toggleRow("set-auto-save", s.auto_save_edits !== false, "自动保存 AI 的修改", "AI 修改文件后自动保存到磁盘") +
+        toggleRow("set-auto-keep", s.auto_keep_edits !== false, "自动保留修改", "不逐条确认 AI 对文件的修改") +
+        toggleRow("set-auto-title", s.auto_generate_thread_titles !== false, "自动生成对话标题", "根据首条消息自动命名新对话") +
+        toggleRow("set-turn-stats", !!s.show_turn_stats, "显示每轮统计", "在对话中显示每轮耗时与 Token 用量") +
+      "</div>" +
+      '<div class="settings-section">' +
+        "<h2>工具权限</h2>" +
+        '<div class="field"><div class="field-label"><span class="name">默认权限</span><span class="hint">未单独配置的工具默认如何确认</span></div>' +
+          '<select id="set-perm-default">' + permOptions + "</select></div>" +
+      "</div>" +
+      '<div class="settings-section">' +
+        "<h2>浏览器与额度</h2>" +
+        '<div class="field"><div class="field-label"><span class="name">CDP 地址</span><span class="hint">浏览器工具连接的本机调试地址，例如 http://127.0.0.1:9222</span></div>' +
+          '<input type="text" id="set-cdp-url" value="' + escapeHtml(s.browser_cdp_url || "") + '" placeholder="http://127.0.0.1:9222"></div>' +
+        toggleRow("set-quota-ai", !!s.quota_ai_parse, "AI 解析额度页面", "使用模型解析额度页面并固化为解析脚本") +
+      "</div>" +
+      '<div class="settings-section">' +
+        "<h2>可用的提供方与模型</h2>" +
+        '<p class="desc">只读信息，提供方与模型请在桌面端「设置 → AI」中配置。</p>' +
+        '<div class="provider-list">' + providersHtml + "</div>" +
+      "</div>" +
+      '<div class="settings-actions">' +
+        '<button type="submit" class="btn primary" id="settings-save">保存设置</button>' +
+        '<button type="button" class="btn" id="settings-reload">还原</button>' +
+        '<span class="hint">修改会写入 settings.json</span>' +
+      "</div>";
+
+    var sel = $("set-default-model");
+    if (sel) sel.value = selectedModel;
+    state.settingsDirty = false;
+    bindSettingsEvents();
+  }
+
+  function bindSettingsEvents() {
+    var form = $("settings-form");
+    form.oninput = function () { state.settingsDirty = true; };
+    form.onchange = function () { state.settingsDirty = true; };
+    form.onsubmit = function (ev) {
+      ev.preventDefault();
+      saveSettings();
+    };
+    var reload = $("settings-reload");
+    if (reload) {
+      reload.onclick = function () {
+        state.settingsDirty = false;
+        renderSettingsForm();
+      };
+    }
+  }
+
+  function saveSettings() {
+    var patch = {};
+    patch.web_ui_enabled = $("set-web-enabled").checked;
+    var port = parseInt($("set-web-port").value, 10);
+    if (!isNaN(port) && port >= 1 && port <= 65535) patch.web_ui_port = port;
+    var bind = $("set-web-bind").value.trim();
+    if (bind) patch.web_ui_bind = bind;
+    var pwd = $("set-web-password").value.trim();
+    if (pwd) patch.web_ui_password = pwd;
+    var modelSel = $("set-default-model");
+    if (modelSel.value === "") {
+      patch.default_model = null;
+    } else {
+      var choice = state.modelChoices[Number(modelSel.value)];
+      if (choice) patch.default_model = { provider: choice.provider, model: choice.model };
+    }
+    patch.default_profile = $("set-default-profile").value;
+    patch.auto_save_edits = $("set-auto-save").checked;
+    patch.auto_keep_edits = $("set-auto-keep").checked;
+    patch.auto_generate_thread_titles = $("set-auto-title").checked;
+    patch.show_turn_stats = $("set-turn-stats").checked;
+    patch.tool_permission_default = $("set-perm-default").value;
+    patch.browser_cdp_url = $("set-cdp-url").value.trim();
+    patch.quota_ai_parse = $("set-quota-ai").checked;
+
+    state.settingsDirty = false;
+    if (pwd) {
+      state.password = pwd;
+      try { sessionStorage.setItem(STORAGE_KEY, pwd); } catch (_e) {}
+      $("set-web-password").value = "";
+    }
+    var s = state.meta && state.meta.settings;
+    if (s) {
+      Object.keys(patch).forEach(function (k) { s[k] = patch[k]; });
+    }
+    sendCmd({ type: "update_settings", settings: patch });
+    toast(patch.web_ui_enabled === false ? "已保存，Web UI 已关闭" : "设置已保存");
+  }
+
+  function showSettings() {
+    state.view = "settings";
+    closePopup();
+    closeSidebar();
+    $("chat-view").classList.add("hidden");
+    $("settings-view").classList.remove("hidden");
+    $("back-btn").classList.remove("hidden");
+    $("topbar-new").classList.add("hidden");
+    updateTitle();
+    renderSettingsForm();
+  }
+
+  function showChat() {
+    state.view = "chat";
+    $("settings-view").classList.add("hidden");
+    $("chat-view").classList.remove("hidden");
+    $("back-btn").classList.add("hidden");
+    $("topbar-new").classList.remove("hidden");
+    updateTitle();
+    renderSidebar();
+    renderComposerControls();
+  }
+
+  // ---------- modal ----------
+  function closeModal() {
+    $("modal-root").innerHTML = "";
+  }
+
+  function openModal(opts) {
+    closeModal();
+    var wrap = document.createElement("div");
+    wrap.className = "modal-backdrop";
+    wrap.innerHTML = '<div class="modal"><h3>' + escapeHtml(opts.title) + "</h3><p>" + escapeHtml(opts.message) + "</p>" +
+      '<div class="modal-actions"><button class="btn" data-modal="cancel">' + escapeHtml(opts.cancelLabel || "取消") + "</button>" +
+      '<button class="btn ' + (opts.danger ? "danger" : "primary") + '" data-modal="ok">' + escapeHtml(opts.confirmLabel || "确定") + "</button></div></div>";
+    $("modal-root").appendChild(wrap);
+    wrap.addEventListener("click", function (ev) {
+      if (ev.target === wrap || ev.target.closest('[data-modal="cancel"]')) {
+        closeModal();
+        return;
+      }
+      if (ev.target.closest('[data-modal="ok"]')) {
+        closeModal();
+        if (opts.onConfirm) opts.onConfirm();
+      }
+    });
+  }
+
   // ---------- actions ----------
   function openThread(id) {
     if (!id) return;
-    currentThreadId = id;
-    currentThread = null;
+    if (state.view === "settings") showChat();
+    state.currentThreadId = id;
+    state.currentThread = null;
+    state.awaitingNewThread = false;
+    state.renamingId = null;
     $("messages").innerHTML = '<div class="empty">正在加载…</div>';
     $("permission-bar").classList.add("hidden");
-    renderThreads();
-    updateTitle(null);
+    updateComposer(null);
+    renderComposerControls();
+    updateTitle();
+    renderSidebar();
     sendCmd({ type: "open_thread", thread_id: id });
+    closeSidebar();
   }
 
-  function newThread() {
-    awaitingNewThread = true;
-    currentThreadId = null;
-    currentThread = null;
+  function newThread(paths) {
+    if (state.view === "settings") showChat();
+    state.awaitingNewThread = true;
+    state.currentThreadId = null;
+    state.currentThread = null;
+    state.renamingId = null;
     $("messages").innerHTML = '<div class="empty">正在新建对话…</div>';
     $("permission-bar").classList.add("hidden");
-    renderThreads();
-    updateTitle(null);
-    sendCmd({ type: "new_thread" });
+    updateComposer(null);
+    renderComposerControls();
+    updateTitle();
+    renderSidebar();
+    var cmd = { type: "new_thread" };
+    if (paths && paths.length) cmd.paths = paths;
+    sendCmd(cmd);
+    closeSidebar();
   }
 
   function sendMessage() {
     var input = $("input");
     var text = input.value.trim();
     if (!text) return;
-    if (!currentThreadId) {
-      pendingSend = text;
+    if (!state.currentThreadId) {
+      state.pendingSend = text;
       input.value = "";
       autoGrow();
-      newThread();
+      newThread(currentGroupPaths());
       return;
     }
-    sendCmd({ type: "send", thread_id: currentThreadId, text: text });
+    sendCmd({ type: "send", thread_id: state.currentThreadId, text: text });
     input.value = "";
     autoGrow();
+    var box = $("messages");
+    box.scrollTop = box.scrollHeight;
   }
 
   function autoGrow() {
@@ -863,44 +1905,103 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     $("sidebar").classList.add("open");
     $("backdrop").classList.add("show");
   }
+
   function closeSidebar() {
     $("sidebar").classList.remove("open");
     $("backdrop").classList.remove("show");
   }
 
   // ---------- wiring ----------
+  hydrateIcons(document);
+
   $("login-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var value = $("password").value;
     if (!value) return;
-    password = value;
+    state.password = value;
     $("login-error").textContent = "";
     $("login-btn").disabled = true;
     $("login-btn").textContent = "登录中…";
-    if (ws && ws.readyState === 1) {
-      ws.send(JSON.stringify({ type: "auth", password: password }));
+    if (state.ws && state.ws.readyState === 1) {
+      state.ws.send(JSON.stringify({ type: "auth", password: state.password }));
     } else {
-      if (ws) { try { ws.close(); } catch (_e) {} ws = null; }
+      if (state.ws) { try { state.ws.close(); } catch (_e) {} }
+      state.ws = null;
       connect();
     }
     setTimeout(function () {
-      if (!loggedIn) {
+      if (!state.loggedIn) {
         $("login-btn").disabled = false;
         $("login-btn").textContent = "进入";
       }
     }, 5000);
   });
 
-  $("new-thread").addEventListener("click", function () {
-    newThread();
-    closeSidebar();
+  $("project-list").addEventListener("click", function (ev) {
+    var addBtn = ev.target.closest("[data-gadd]");
+    if (addBtn) {
+      ev.stopPropagation();
+      var group = findGroup(addBtn.getAttribute("data-gadd"));
+      if (group) newThread(group.paths || null);
+      return;
+    }
+    var toggle = ev.target.closest(".group-toggle");
+    if (toggle) {
+      toggleGroup(toggle.getAttribute("data-gkey"));
+      return;
+    }
+    var act = ev.target.closest("[data-act]");
+    if (act) {
+      ev.stopPropagation();
+      var id = act.getAttribute("data-id");
+      if (act.getAttribute("data-act") === "rename") startRename(id);
+      else confirmArchive(id);
+      return;
+    }
+    var row = ev.target.closest(".thread-row");
+    if (row && !ev.target.closest("input")) {
+      openThread(row.getAttribute("data-id"));
+    }
   });
-  $("send-btn").addEventListener("click", sendMessage);
-  $("stop-btn").addEventListener("click", function () {
-    if (currentThreadId) sendCmd({ type: "cancel", thread_id: currentThreadId });
+
+  $("project-list").addEventListener("keydown", function (ev) {
+    if (ev.target && ev.target.id === "rename-input") {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        commitRename(ev.target.value);
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        cancelRename();
+      }
+    }
   });
+
+  $("project-list").addEventListener("focusout", function (ev) {
+    if (ev.target && ev.target.id === "rename-input" && state.renamingId) {
+      var value = ev.target.value;
+      setTimeout(function () {
+        if (state.renamingId) commitRename(value);
+      }, 0);
+    }
+  });
+
+  $("new-thread-global").addEventListener("click", function () { newThread(currentGroupPaths()); });
+  $("new-thread-foot").addEventListener("click", function () { newThread(currentGroupPaths()); });
+  $("topbar-new").addEventListener("click", function () { newThread(currentGroupPaths()); });
+  $("open-settings").addEventListener("click", showSettings);
+  $("topbar-settings").addEventListener("click", showSettings);
+  $("back-btn").addEventListener("click", showChat);
   $("menu-btn").addEventListener("click", openSidebar);
   $("backdrop").addEventListener("click", closeSidebar);
+
+  $("ctl-model").addEventListener("click", function () { toggleMenu($("ctl-model"), modelMenuItems); });
+  $("ctl-thinking").addEventListener("click", function () { toggleMenu($("ctl-thinking"), thinkingMenuItems); });
+  $("ctl-profile").addEventListener("click", function () { toggleMenu($("ctl-profile"), profileMenuItems); });
+
+  $("send-btn").addEventListener("click", sendMessage);
+  $("stop-btn").addEventListener("click", function () {
+    if (state.currentThreadId) sendCmd({ type: "cancel", thread_id: state.currentThreadId });
+  });
 
   var inputEl = $("input");
   inputEl.addEventListener("input", autoGrow);
@@ -912,11 +2013,20 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     }
   });
 
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") {
+      if (popupEl) { closePopup(); return; }
+      if ($("modal-root").childNodes.length) { closeModal(); return; }
+    }
+  });
+
+  window.addEventListener("resize", closePopup);
+
   // Auto login with the password remembered for this tab.
   try {
     var saved = sessionStorage.getItem(STORAGE_KEY);
     if (saved) {
-      password = saved;
+      state.password = saved;
       $("password").value = saved;
       connect();
     }
