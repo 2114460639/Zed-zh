@@ -66,6 +66,12 @@ const TOOLS: &[ToolInfo] = &[
         regex_explanation: "settings_ui.tool_permissions_setup.tool_fetch_regex",
     },
     ToolInfo {
+        id: "browser",
+        name: "settings_ui.tool_permissions_setup.tool_browser_name",
+        description: "settings_ui.tool_permissions_setup.tool_browser_description",
+        regex_explanation: "settings_ui.tool_permissions_setup.tool_browser_regex",
+    },
+    ToolInfo {
         id: "search_web",
         name: "settings_ui.tool_permissions_setup.tool_search_web_name",
         description: "settings_ui.tool_permissions_setup.tool_search_web_description",
@@ -1472,6 +1478,7 @@ tool_config_page_fn!(render_copy_path_tool_config, "copy_path");
 tool_config_page_fn!(render_move_path_tool_config, "move_path");
 tool_config_page_fn!(render_create_directory_tool_config, "create_directory");
 tool_config_page_fn!(render_fetch_tool_config, "fetch");
+tool_config_page_fn!(render_browser_tool_config, "browser");
 tool_config_page_fn!(render_web_search_tool_config, "search_web");
 tool_config_page_fn!(render_skill_tool_config, "skill");
 

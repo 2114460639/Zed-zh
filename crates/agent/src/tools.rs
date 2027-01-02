@@ -201,6 +201,7 @@ macro_rules! tools {
 tools! {
     ApplyCodeActionTool,
     AskUserTool,
+    BrowserTool,
     CopyPathTool,
     CreateDirectoryTool,
     CreateThreadTool,

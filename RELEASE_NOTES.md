@@ -1,5 +1,18 @@
 # Zed-zh 发布说明
 
+## v1.1.13
+
+修复 `browser`（CDP 浏览器）工具未进入默认工具列表的问题，让 AI 会话真正能看到并调用它。
+
+### 修复
+
+- **`browser` 工具默认启用**：将 `browser` 加入内置工具清单（`tools!` 宏列表），并在默认的 `write` / `orchestrator` / `ask` 配置（profile）工具白名单中加入 `"browser": true`。此前工具虽已注册，但被 profile 白名单过滤，模型收不到该工具，也无法得知 Zed 支持通过 CDP 操作浏览器。
+- **工具权限页支持浏览器工具**：设置 → AI → 工具权限 新增「浏览器」条目，可按动作摘要（如 `click e3`、`navigate https://example.com`）配置允许 / 确认 / 拒绝规则。
+
+### 说明
+
+- AI 通过 `browser` 工具的描述了解 CDP 能力与工作流：连接 `agent.browser_cdp_url`（默认 `http://127.0.0.1:9222`，可在 设置 → AI → CDP 服务器 修改）后，可列页面、获取页面快照、点击、输入、导航与执行脚本。使用前请先以 `--remote-debugging-port=9222` 启动 Edge / Chrome。
+
 ## v1.1.12
 
 「额度管理」改为按提供方配置，新增 CDP 服务器设置页、AI 解析与脚本固化、浏览器页面额度自动解析。
