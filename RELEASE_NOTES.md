@@ -2,13 +2,14 @@
 
 ## v1.1.10
 
-新增原生 CDP 浏览器工具与「用量与额度」功能。
+新增原生 CDP 浏览器工具、本地用量统计与「额度管理」页面。
 
 ### 新增
 
 - **原生 `browser` 工具（CDP）**：智能体内置浏览器工具，直接连接本机以 `--remote-debugging-port=9222` 启动的 Edge/Chrome（端点由 `agent.browser_cdp_url` 配置，默认 `http://127.0.0.1:9222`；Chromium 136+ 需使用独立的 `--user-data-dir`），支持 `list_pages`、`new_page`、`close_page`、`navigate`、`snapshot`、`click`、`type`、`press_key`、`evaluate`、`screenshot`、`wait`。`snapshot` 为页面可交互元素编号（`e1`、`e2`…），`click`/`type` 按编号操作，`screenshot` 直接把页面 PNG 返回给模型；无需安装额外的 MCP 服务器。
 - **用量统计**：本地账本记录每次模型请求的输入/输出/缓存 tokens 与请求次数，按「今日 / 近 7 天 / 本次会话」以及按模型汇总，保存在 Zed 数据目录的 `usage_ledger.json`（保留 60 天）。
-- **自定义额度查询**：配置 `agent.usage_quota_url`（可选 `agent.usage_quota_token`，以 `Authorization: Bearer` 发送）后，可在「设置 → AI → LLM Providers」页顶部与智能体输入框工具栏的「用量与额度」弹层里点击「查询额度」直接请求接口，或点击「通过 CDP 查询」在已登录的浏览器标签页内发起请求（自动携带浏览器登录 Cookie，无需复制 token）。响应按通用格式解析：JSON 中的 `limit`/`used`/`remaining`/`reset_at` 窗口与余额字段、`x-ratelimit-*` 等限流响应头、429/503 的 `Retry-After`，其余情况回退为文本摘要；结果缓存 60 秒，失败只在面板内提示，不影响模型调用。
+- **额度管理页面**（设置 → AI → 额度管理）：自动扫描当前已配置的提供方，每个提供方可单独设置额度查询地址与可选令牌（写入 `agent.provider_quotas.<provider_id>`，未单独设置时回退到全局 `agent.usage_quota_url` / `agent.usage_quota_token`）；每个提供方提供「查询额度」（HTTP 直连，带 `Authorization: Bearer`）与「通过 CDP 查询」（在已登录的浏览器标签页内发起请求，自动携带浏览器登录 Cookie）两个按钮，并显示最近一次查询结果；页面顶部同时展示用量统计。
+- **通用额度响应解析**：支持 JSON 窗口（`limit`/`used`/`remaining`/`reset_at`）、余额字段、`x-ratelimit-*` 等限流响应头、429/503 的 `Retry-After` 与纯文本兜底；同时支持 `{"limits": {"requests_per_day": N, "tokens_per_day": M}, "today": {"requests": n, "tokens": m}}` 这类网关格式（按 `<metric>_per_<window>` 与当日已用配对），无需额外部署格式转换代理。结果缓存 60 秒，失败只在页面内提示，不影响模型调用。
 
 ### 下载
 

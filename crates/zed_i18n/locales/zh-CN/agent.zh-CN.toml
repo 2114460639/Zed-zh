@@ -13,6 +13,7 @@ not_configured = "尚未配置用量/额度查询地址，请在设置中填写 
 window_line = "%{name}：剩余 %{remaining}/%{limit}"
 window_used_line = "%{name}：已用 %{used}/%{limit}"
 window_remaining_only = "%{name}：剩余 %{remaining}"
+window_limit_only = "%{name}：上限 %{limit}"
 reset_suffix = "（%{duration} 后重置）"
 balance_line = "余额：%{value}"
 default_window = "额度"

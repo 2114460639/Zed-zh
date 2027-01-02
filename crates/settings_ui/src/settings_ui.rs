@@ -3392,6 +3392,26 @@ impl SettingsWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A section whose only item is a sub-page link (such as "额度管理") opens
+        // that sub-page directly, so clicking the section in the sidebar is one click.
+        if let Some(item_index) = self.navbar_entries[navbar_entry_index].item_index {
+            let page_index = self.navbar_entries[navbar_entry_index].page_index;
+            let auto_link = {
+                let page = &self.pages[page_index];
+                let mut items = page.items.iter().skip(item_index + 1);
+                match (items.next(), items.next()) {
+                    (Some(SettingsPageItem::SubPageLink(link)), None) => Some(link.clone()),
+                    _ => None,
+                }
+            };
+            if let Some(link) = auto_link {
+                let header = self.navbar_entries[navbar_entry_index].title.clone();
+                self.open_navbar_entry_page(navbar_entry_index);
+                self.push_sub_page(link, header, window, cx);
+                return;
+            }
+        }
+
         self.open_navbar_entry_page(navbar_entry_index);
         cx.notify();
 

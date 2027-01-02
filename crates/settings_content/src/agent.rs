@@ -403,6 +403,9 @@ pub struct AgentSettingsContent {
     /// Leave empty to query without a token (for example when the endpoint
     /// authenticates through the browser's logged-in cookies via CDP).
     pub usage_quota_token: Option<String>,
+    /// Per-provider usage/quota endpoints, keyed by provider id. Each provider can
+    /// point at its own endpoint and optionally override the global token.
+    pub provider_quotas: Option<IndexMap<Arc<str>, ProviderQuotaContent>>,
     /// How thinking blocks should be displayed by default in the agent panel.
     ///
     /// Default: auto
@@ -638,6 +641,15 @@ impl AgentSettingsContent {
         write_paths.retain(|existing| !existing.canonical_or_requested().starts_with(&canonical));
         write_paths.push(granted);
     }
+}
+
+#[with_fallible_options]
+#[derive(Debug, PartialEq, Clone, Default, Serialize, Deserialize, JsonSchema, MergeFrom)]
+pub struct ProviderQuotaContent {
+    /// URL of the usage/quota endpoint for this provider.
+    pub url: Option<String>,
+    /// Optional bearer token for this provider's endpoint.
+    pub token: Option<String>,
 }
 
 #[with_fallible_options]

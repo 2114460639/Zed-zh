@@ -15,8 +15,8 @@ use crate::{
     SettingsPage, SettingsPageItem, SubPageLink, USER, active_language, all_language_names,
     pages::{
         open_audio_test_window, render_edit_prediction_setup_page, render_external_agents_page,
-        render_llm_providers_page, render_mcp_servers_page, render_sandbox_settings_page,
-        render_skills_setup_page, render_tool_permissions_setup_page,
+        render_llm_providers_page, render_mcp_servers_page, render_quota_management_page,
+        render_sandbox_settings_page, render_skills_setup_page, render_tool_permissions_setup_page,
     },
 };
 
@@ -10264,6 +10264,24 @@ fn ai_page(cx: &App) -> SettingsPage {
         items.into_boxed_slice()
     }
 
+    fn quota_management_section() -> [SettingsPageItem; 2] {
+        [
+            SettingsPageItem::SectionHeader(
+                t!("settings_ui.page_data.quota_management_title").into(),
+            ),
+            SettingsPageItem::SubPageLink(SubPageLink {
+                title: t!("settings_ui.page_data.quota_management_title").into(),
+                r#type: Default::default(),
+                json_path: Some("agent.provider_quotas"),
+                description: Some(t!("settings_ui.page_data.quota_management_description").into()),
+                search_aliases: &["quota", "usage", "limit", "quota management"],
+                in_json: false,
+                files: USER,
+                render: render_quota_management_page,
+            }),
+        ]
+    }
+
     fn edit_prediction_display_sub_section() -> [SettingsPageItem; 1] {
         [SettingsPageItem::SettingItem(SettingItem {
             title: t!("settings_ui.page_data.edit_prediction_display_mode_title").into(),
@@ -10301,6 +10319,7 @@ fn ai_page(cx: &App) -> SettingsPage {
             @vec,
             general_section(),
             agent_configuration_section(cx),
+            quota_management_section(),
             edit_prediction_language_settings_section(),
             edit_prediction_display_sub_section(),
         )

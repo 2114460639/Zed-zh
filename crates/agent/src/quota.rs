@@ -16,7 +16,7 @@
 //! fallback. Results are cached for [`CACHE_TTL`] seconds.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     sync::LazyLock,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -75,18 +75,20 @@ impl QuotaReport {
 }
 
 struct CacheEntry {
-    key: String,
     at: Instant,
     report: QuotaReport,
 }
 
-static CACHE: LazyLock<Mutex<Option<CacheEntry>>> = LazyLock::new(|| Mutex::new(None));
+static CACHE: LazyLock<Mutex<HashMap<String, CacheEntry>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Returns the cached report for `url` from `source` if it is still fresh
+/// (younger than [`CACHE_TTL`]).
 pub fn cached_report(url: &str, source: &str) -> Option<QuotaReport> {
     let key = cache_key(url, source);
     let cache = CACHE.lock();
-    cache.as_ref().and_then(|entry| {
-        if entry.key == key && entry.at.elapsed() < CACHE_TTL {
+    cache.get(&key).and_then(|entry| {
+        if entry.at.elapsed() < CACHE_TTL {
             Some(entry.report.clone())
         } else {
             None
@@ -94,14 +96,23 @@ pub fn cached_report(url: &str, source: &str) -> Option<QuotaReport> {
     })
 }
 
-pub fn clear_cached_report() {
-    *CACHE.lock() = None;
+/// Returns the newest cached report for `url` from either source, even if it
+/// is older than [`CACHE_TTL`], so the UI can keep showing the last result.
+pub fn best_cached_report(url: &str) -> Option<QuotaReport> {
+    let url = url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let cache = CACHE.lock();
+    ["http", "cdp"]
+        .iter()
+        .filter_map(|source| cache.get(&cache_key(url, source)))
+        .map(|entry| entry.report.clone())
+        .max_by_key(|report| report.fetched_at_ms)
 }
 
-/// Returns the most recently fetched report, whichever source it came from.
-pub fn latest_cached_report() -> Option<QuotaReport> {
-    let cache = CACHE.lock();
-    cache.as_ref().map(|entry| entry.report.clone())
+pub fn clear_cached_report() {
+    CACHE.lock().clear();
 }
 
 fn cache_key(url: &str, source: &str) -> String {
@@ -138,11 +149,13 @@ pub async fn query_quota(
         Ok(report) => report,
         Err(error) => QuotaReport::error(source, format!("{error:#}")),
     };
-    *CACHE.lock() = Some(CacheEntry {
+    CACHE.lock().insert(
         key,
-        at: Instant::now(),
-        report: report.clone(),
-    });
+        CacheEntry {
+            at: Instant::now(),
+            report: report.clone(),
+        },
+    );
     report
 }
 
@@ -296,6 +309,9 @@ pub fn interpret_response(
     let trimmed = body.trim();
 
     if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+        if let Value::Object(map) = &value {
+            collect_limits_pair_lines(map, &mut lines);
+        }
         collect_quota_lines(&value, &mut lines, now, 0);
     }
 
@@ -369,6 +385,79 @@ const BALANCE_KEYS: [&str; 8] = [
     "token_balance",
 ];
 const NAME_KEYS: [&str; 6] = ["name", "label", "title", "window", "period", "id"];
+
+/// Handles responses shaped like `{"limits": {"requests_per_day": N, ...},
+/// "today": {"requests": n, ...}}` (for example vLLM-style gateways), pairing
+/// each `limits.<metric>_per_<window>` entry with the matching used count from
+/// `today` / `usage` / `used` / `current`.
+fn collect_limits_pair_lines(
+    map: &serde_json::Map<String, Value>,
+    lines: &mut Vec<String>,
+) -> bool {
+    let Some(Value::Object(limits)) = map.get("limits") else {
+        return false;
+    };
+    let used_sources: Vec<&serde_json::Map<String, Value>> =
+        ["today", "usage", "used", "current", "day"]
+            .iter()
+            .filter_map(|key| map.get(*key).and_then(|value| value.as_object()))
+            .collect();
+    let mut produced = false;
+    for (key, value) in limits {
+        let Some(limit) = value.as_f64() else {
+            continue;
+        };
+        let lower = key.to_ascii_lowercase();
+        let (metric, window) = split_metric_window(&lower);
+        if metric.is_empty() {
+            continue;
+        }
+        let used = used_sources
+            .iter()
+            .find_map(|source| source.get(&metric).and_then(|value| value.as_f64()));
+        let name = if window.is_empty() {
+            metric.clone()
+        } else {
+            format!("{metric} ({window})")
+        };
+        let line = match used {
+            Some(used) => {
+                let remaining = (limit - used).max(0.0);
+                t!(
+                    "agent.quota.window_line",
+                    name = name,
+                    remaining = format_number(remaining),
+                    limit = format_number(limit)
+                )
+                .to_string()
+            }
+            None => t!(
+                "agent.quota.window_limit_only",
+                name = name,
+                limit = format_number(limit)
+            )
+            .to_string(),
+        };
+        lines.push(line);
+        produced = true;
+    }
+    produced
+}
+
+fn split_metric_window(key: &str) -> (String, String) {
+    if let Some((metric, window)) = key.split_once("_per_") {
+        return (
+            metric.trim_matches('_').to_string(),
+            window.trim_matches('_').to_string(),
+        );
+    }
+    for suffix in ["_limit", "_max", "_quota", "_total"] {
+        if let Some(metric) = key.strip_suffix(suffix) {
+            return (metric.to_string(), String::new());
+        }
+    }
+    (key.to_string(), String::new())
+}
 
 fn collect_quota_lines(value: &Value, lines: &mut Vec<String>, now: i64, depth: usize) {
     if depth > 4 || lines.len() >= MAX_LINES {
@@ -723,6 +812,29 @@ mod tests {
         assert_eq!(parse_relative_duration("30m"), Some(1_800));
         assert_eq!(parse_relative_duration("soon"), None);
         assert_eq!(reset_seconds(&Value::from(now() + 60), now()), Some(60));
+    }
+
+    #[test]
+    fn parses_limits_today_pair_shape() {
+        let body = r#"{
+            "limits": { "requests_per_day": 2000000, "tokens_per_day": 10000000000 },
+            "today": { "requests": 3, "tokens": 0 }
+        }"#;
+        let report = interpret_response("http", 200, &BTreeMap::new(), body);
+        assert!(report.ok);
+        assert!(
+            report
+                .lines
+                .iter()
+                .any(|line| line.contains("1999997") && line.contains("2000000")),
+            "{:?}",
+            report.lines
+        );
+        assert!(
+            report.lines.iter().any(|line| line.contains("10000000000")),
+            "{:?}",
+            report.lines
+        );
     }
 
     #[test]

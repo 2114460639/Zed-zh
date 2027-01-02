@@ -13,6 +13,7 @@ not_configured = "No usage/quota endpoint is configured. Set `agent.usage_quota_
 window_line = "%{name}: %{remaining}/%{limit} remaining"
 window_used_line = "%{name}: %{used}/%{limit} used"
 window_remaining_only = "%{name}: %{remaining} remaining"
+window_limit_only = "%{name}: limit %{limit}"
 reset_suffix = " (resets in %{duration})"
 balance_line = "Balance: %{value}"
 default_window = "Quota"

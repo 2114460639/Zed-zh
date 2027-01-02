@@ -263,6 +263,13 @@ pub struct AgentSettings {
     pub browser_cdp_url: String,
     pub usage_quota_url: String,
     pub usage_quota_token: String,
+    pub provider_quotas: IndexMap<String, ProviderQuotaSettings>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProviderQuotaSettings {
+    pub url: String,
+    pub token: String,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -865,6 +872,29 @@ impl Settings for AgentSettings {
             usage_quota_token: agent
                 .usage_quota_token
                 .map(|token| token.trim().to_string())
+                .unwrap_or_default(),
+            provider_quotas: agent
+                .provider_quotas
+                .map(|quotas| {
+                    quotas
+                        .into_iter()
+                        .map(|(provider_id, content)| {
+                            (
+                                provider_id.to_string(),
+                                ProviderQuotaSettings {
+                                    url: content
+                                        .url
+                                        .map(|url| url.trim().to_string())
+                                        .unwrap_or_default(),
+                                    token: content
+                                        .token
+                                        .map(|token| token.trim().to_string())
+                                        .unwrap_or_default(),
+                                },
+                            )
+                        })
+                        .collect()
+                })
                 .unwrap_or_default(),
         }
     }

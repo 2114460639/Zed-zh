@@ -1488,6 +1488,10 @@
     // Leave empty to query without a token (for example when the endpoint
     // authenticates through the browser's logged-in cookies via CDP).
     "usage_quota_token": "",
+    // Per-provider usage/quota endpoints, keyed by provider id (for example
+    // "openai": { "url": "http://127.0.0.1:8790/quota", "token": "" }).
+    // Configured from Settings > AI > 额度管理.
+    "provider_quotas": {},
     // How thinking blocks should be displayed by default in the agent panel.
     //
     // Default: auto

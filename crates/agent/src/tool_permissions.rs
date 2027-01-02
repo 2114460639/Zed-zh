@@ -640,6 +640,7 @@ mod tests {
             browser_cdp_url: agent_settings::DEFAULT_BROWSER_CDP_URL.to_string(),
             usage_quota_url: String::new(),
             usage_quota_token: String::new(),
+            provider_quotas: Default::default(),
         }
     }
 
