@@ -40,6 +40,7 @@ fs.workspace = true
 futures.workspace = true
 git.workspace = true
 gpui.workspace = true
+gpui_tokio.workspace = true
 handlebars = { workspace = true, features = ["rust-embed"] }
 heck.workspace = true
 html_to_markdown.workspace = true
@@ -68,6 +69,7 @@ sqlez.workspace = true
 streaming_diff.workspace = true
 strsim.workspace = true
 task.workspace = true
+tokio = { workspace = true, features = ["rt"] }
 telemetry.workspace = true
 tempfile.workspace = true
 text.workspace = true

@@ -346,6 +346,7 @@ dependencies = [
  "theme",
  "theme_settings",
  "thiserror 2.0.21",
+ "tokio",
  "ui",
  "unindent",
  "url",

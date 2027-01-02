@@ -296,6 +296,8 @@ async fn query_via_cdp(
     cx: Option<&AsyncApp>,
     executor: &BackgroundExecutor,
 ) -> Result<(QuotaReport, Option<String>)> {
+    let cx = cx.context("CDP 查询需要界面上下文")?;
+    let tokio = cx.update(|cx| gpui_tokio::Tokio::handle(cx));
     let cdp_url = config.cdp_url.trim_end_matches('/').to_string();
     let parsed = url::Url::parse(url).context("invalid usage quota URL")?;
     let origin = parsed.origin().ascii_serialization();
@@ -310,10 +312,10 @@ async fn query_via_cdp(
                 .find(|target| target.url.starts_with(&origin))
         });
     let mut session = if let Some(ws_url) = existing.and_then(|target| target.ws_url.clone()) {
-        CdpSession::connect(&ws_url, executor.clone()).await?
+        CdpSession::connect(&ws_url, executor.clone(), &tokio).await?
     } else {
         let browser_ws = browser_websocket_url(http_client.as_ref(), &cdp_url).await?;
-        let mut browser = CdpSession::connect(&browser_ws, executor.clone()).await?;
+        let mut browser = CdpSession::connect(&browser_ws, executor.clone(), &tokio).await?;
         let result = browser
             .call("Target.createTarget", serde_json::json!({ "url": url }))
             .await?;
@@ -322,7 +324,7 @@ async fn query_via_cdp(
             .and_then(|id| id.as_str())
             .context("CDP Target.createTarget returned no targetId")?
             .to_string();
-        browser_for_target(http_client.as_ref(), &cdp_url, &target_id, executor).await?
+        browser_for_target(http_client.as_ref(), &cdp_url, &target_id, executor, &tokio).await?
     };
     wait_for_ready(&mut session, Duration::from_secs(10), executor)
         .await
@@ -361,9 +363,9 @@ async fn query_via_cdp(
             .clone()
             .filter(|script| !script.trim().is_empty())
     };
-    let can_use_ai = config.ai_parse && model.is_some() && cx.is_some();
+    let can_use_ai = config.ai_parse && model.is_some();
     if can_use_ai && script_to_run.is_none() {
-        match generate_script_with_model(model.as_ref().unwrap(), &sample, cx.unwrap()).await {
+        match generate_script_with_model(model.as_ref().unwrap(), &sample, cx).await {
             Ok(script) => {
                 script_to_run = Some(script.clone());
                 new_script = Some(script);
@@ -399,7 +401,7 @@ async fn query_via_cdp(
         // The existing script failed; if we have not already regenerated it, try once.
         if can_use_ai && new_script.is_none() {
             if let Ok(script) =
-                generate_script_with_model(model.as_ref().unwrap(), &sample, cx.unwrap()).await
+                generate_script_with_model(model.as_ref().unwrap(), &sample, cx).await
             {
                 match run_script_in_page(&mut session, &script, &sample).await {
                     Ok(output) => {

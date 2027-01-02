@@ -188,11 +188,15 @@ impl AgentTool for BrowserTool {
                 }
             }
 
+            let tokio = cx.update(|cx| gpui_tokio::Tokio::handle(cx));
             let action = cx
                 .background_spawn({
                     let http_client = http_client.clone();
                     let executor = executor.clone();
-                    async move { run_browser_action(http_client, executor, &cdp_url, input).await }
+                    let tokio = tokio.clone();
+                    async move {
+                        run_browser_action(http_client, executor, &tokio, &cdp_url, input).await
+                    }
                 })
                 .await;
 
@@ -240,9 +244,19 @@ pub(crate) struct CdpSession {
 }
 
 impl CdpSession {
-    pub(crate) async fn connect(ws_url: &str, executor: BackgroundExecutor) -> Result<Self> {
-        let (stream, _) = connect_async(ws_url)
+    pub(crate) async fn connect(
+        ws_url: &str,
+        executor: BackgroundExecutor,
+        tokio: &tokio::runtime::Handle,
+    ) -> Result<Self> {
+        // `async_tungstenite::tokio::connect_async` requires a Tokio reactor context,
+        // but GPUI background tasks run on the gpui scheduler. Run the connect on
+        // gpui_tokio's runtime; the resulting stream is then driven from GPUI tasks.
+        let url = ws_url.to_string();
+        let (stream, _) = tokio
+            .spawn(async move { connect_async(url).await })
             .await
+            .map_err(|error| anyhow!("CDP connect task failed: {error}"))?
             .with_context(|| format!("failed to open a CDP websocket at {ws_url}"))?;
         Ok(Self {
             stream,
@@ -420,6 +434,7 @@ fn validate_ref(element_ref: &str) -> Result<String> {
 async fn run_browser_action(
     http_client: Arc<HttpClientWithUrl>,
     executor: BackgroundExecutor,
+    tokio: &tokio::runtime::Handle,
     cdp_url: &str,
     input: BrowserToolInput,
 ) -> Result<BrowserToolOutput> {
@@ -457,7 +472,7 @@ async fn run_browser_action(
                 .unwrap_or("about:blank")
                 .to_string();
             let ws_url = browser_websocket_url(http_client.as_ref(), &cdp_url).await?;
-            let mut browser = CdpSession::connect(&ws_url, executor.clone()).await?;
+            let mut browser = CdpSession::connect(&ws_url, executor.clone(), tokio).await?;
             let result = browser
                 .call("Target.createTarget", serde_json::json!({ "url": url }))
                 .await?;
@@ -467,7 +482,7 @@ async fn run_browser_action(
                 .context("CDP Target.createTarget returned no targetId")?
                 .to_string();
             if let Ok(mut new_session) =
-                browser_for_target(http_client.as_ref(), &cdp_url, &target_id, &executor).await
+                browser_for_target(http_client.as_ref(), &cdp_url, &target_id, &executor, tokio).await
             {
                 wait_for_ready(&mut new_session, Duration::from_secs(10), &executor)
                     .await
@@ -492,7 +507,7 @@ async fn run_browser_action(
             let target = select_page(&targets, Some(&page_id))?;
             let target_id = target.id.clone();
             let ws_url = browser_websocket_url(http_client.as_ref(), &cdp_url).await?;
-            let mut browser = CdpSession::connect(&ws_url, executor.clone()).await?;
+            let mut browser = CdpSession::connect(&ws_url, executor.clone(), tokio).await?;
             browser
                 .call(
                     "Target.closeTarget",
@@ -508,7 +523,7 @@ async fn run_browser_action(
                 .ws_url
                 .clone()
                 .context("the browser page has no debugging websocket url")?;
-            let mut session = CdpSession::connect(&ws_url, executor.clone()).await?;
+            let mut session = CdpSession::connect(&ws_url, executor.clone(), tokio).await?;
             match action {
                 BrowserAction::Navigate => {
                     let url = input
@@ -705,6 +720,7 @@ pub(crate) async fn browser_for_target<H: HttpClient + ?Sized>(
     cdp_url: &str,
     target_id: &str,
     executor: &BackgroundExecutor,
+    tokio: &tokio::runtime::Handle,
 ) -> Result<CdpSession> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -712,7 +728,7 @@ pub(crate) async fn browser_for_target<H: HttpClient + ?Sized>(
         if let Some(target) = targets.iter().find(|target| target.id == target_id)
             && let Some(ws_url) = &target.ws_url
         {
-            return CdpSession::connect(ws_url, executor.clone()).await;
+            return CdpSession::connect(ws_url, executor.clone(), tokio).await;
         }
         if Instant::now() >= deadline {
             bail!("newly created page {target_id} did not expose a debugging websocket");
