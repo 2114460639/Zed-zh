@@ -2817,7 +2817,7 @@ impl Sidebar {
         ix: usize,
         id_prefix: &str,
         key: &ProjectGroupKey,
-        _group_name: &SharedString,
+        group_name: &SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let focus_handle = self.focus_handle.clone();
@@ -2855,8 +2855,47 @@ impl Sidebar {
 
         if open_workspaces.is_empty() {
             let key = key.clone();
-            return button
-                .tooltip(move |_, cx| {
+            return div()
+                .when(!is_menu_open, |el| el.visible_on_hover(group_name))
+                .child(
+                    button
+                        .tooltip(move |_, cx| {
+                            Tooltip::for_action_in(
+                                t!("sidebar.new_thread.tooltip"),
+                                &NewThread,
+                                &focus_handle,
+                                cx,
+                            )
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.set_group_expanded(&key, true, cx);
+                            this.selection = None;
+                            if let Some(workspace) = this.workspace_for_group(&key, cx) {
+                                this.create_new_entry(&workspace, window, cx);
+                            } else {
+                                this.open_workspace_and_create_entry(
+                                    &key,
+                                    NewEntryTarget::LastCreatedKind,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })),
+                )
+                .into_any_element();
+        }
+
+        let this = cx.weak_entity();
+        let key = key.clone();
+
+        div()
+            .when(!is_menu_open, |el| el.visible_on_hover(group_name))
+            .child(
+                PopoverMenu::new(SharedString::from(format!(
+                    "{id_prefix}project-header-new-thread-menu-{ix}"
+                )))
+                .with_handle(menu_handle)
+                .trigger_with_tooltip(button, move |_, cx| {
                     Tooltip::for_action_in(
                         t!("sidebar.new_thread.tooltip"),
                         &NewThread,
@@ -2864,46 +2903,14 @@ impl Sidebar {
                         cx,
                     )
                 })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.set_group_expanded(&key, true, cx);
-                    this.selection = None;
-                    if let Some(workspace) = this.workspace_for_group(&key, cx) {
-                        this.create_new_entry(&workspace, window, cx);
-                    } else {
-                        this.open_workspace_and_create_entry(
-                            &key,
-                            NewEntryTarget::LastCreatedKind,
-                            window,
-                            cx,
-                        );
+                .anchor(gpui::Anchor::TopLeft)
+                .on_open(Rc::new({
+                    let this = this.clone();
+                    move |_window, cx| {
+                        this.update(cx, |_sidebar, cx| cx.notify()).ok();
                     }
                 }))
-                .into_any_element();
-        }
-
-        let this = cx.weak_entity();
-        let key = key.clone();
-
-        PopoverMenu::new(SharedString::from(format!(
-            "{id_prefix}project-header-new-thread-menu-{ix}"
-        )))
-        .with_handle(menu_handle)
-        .trigger_with_tooltip(button, move |_, cx| {
-            Tooltip::for_action_in(
-                t!("sidebar.new_thread.tooltip"),
-                &NewThread,
-                &focus_handle,
-                cx,
-            )
-        })
-        .anchor(gpui::Anchor::TopLeft)
-        .on_open(Rc::new({
-            let this = this.clone();
-            move |_window, cx| {
-                this.update(cx, |_sidebar, cx| cx.notify()).ok();
-            }
-        }))
-        .menu(move |window, cx| {
+                .menu(move |window, cx| {
             let this = this.clone();
             let key = key.clone();
             let open_workspaces = open_workspaces
@@ -3078,12 +3085,13 @@ impl Sidebar {
                 },
             ))
         })
-        .anchor(gpui::Anchor::TopRight)
-        .offset(gpui::Point {
-            x: px(0.),
-            y: px(1.),
-        })
-        .into_any_element()
+                .anchor(gpui::Anchor::TopRight)
+                .offset(gpui::Point {
+                    x: px(0.),
+                    y: px(1.),
+                }),
+            )
+            .into_any_element()
     }
 
     // Warms `worktree_default_branches` for every open workspace, so the submenu can read the result synchronously when it opens.

@@ -1507,6 +1507,10 @@
     "web_ui_bind": "0.0.0.0",
     // Password required to sign in to the Web UI.
     "web_ui_password": "",
+    // IP allowlist for the Web UI (comma- or newline-separated): a single IP,
+    // an IP range like 192.168.1.10-192.168.1.50, or a C segment like
+    // 192.168.1.* or 192.168.1.0/24. Empty allows every client.
+    "web_ui_allowlist": "",
     // How thinking blocks should be displayed by default in the agent panel.
     //
     // Default: auto

@@ -272,6 +272,7 @@ pub struct AgentSettings {
     pub web_ui_port: u16,
     pub web_ui_bind: String,
     pub web_ui_password: String,
+    pub web_ui_allowlist: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -909,6 +910,10 @@ impl Settings for AgentSettings {
             web_ui_password: agent
                 .web_ui_password
                 .map(|password| password.trim().to_string())
+                .unwrap_or_default(),
+            web_ui_allowlist: agent
+                .web_ui_allowlist
+                .map(|allowlist| allowlist.trim().to_string())
                 .unwrap_or_default(),
         }
     }

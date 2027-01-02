@@ -10379,7 +10379,7 @@ fn network_page() -> SettingsPage {
         ]
     }
 
-    fn web_ui_section() -> [SettingsPageItem; 5] {
+    fn web_ui_section() -> [SettingsPageItem; 6] {
         [
             SettingsPageItem::SectionHeader(t!("settings_ui.page_data.web_ui_section").into()),
             SettingsPageItem::SettingItem(SettingItem {
@@ -10452,6 +10452,28 @@ fn network_page() -> SettingsPage {
                             .agent
                             .get_or_insert_default()
                             .web_ui_password = value;
+                    },
+                }),
+                metadata: Some(Box::new(SettingsFieldMetadata {
+                    treat_missing_text_as_empty: true,
+                    ..Default::default()
+                })),
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: t!("settings_ui.page_data.web_ui_allowlist_title").into(),
+                description: t!("settings_ui.page_data.web_ui_allowlist_description").into(),
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("agent.web_ui_allowlist"),
+                    pick: |settings_content| {
+                        settings_content.agent.as_ref()?.web_ui_allowlist.as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .agent
+                            .get_or_insert_default()
+                            .web_ui_allowlist = value;
                     },
                 }),
                 metadata: Some(Box::new(SettingsFieldMetadata {

@@ -417,6 +417,13 @@ pub struct AgentSettingsContent {
     pub web_ui_bind: Option<String>,
     /// Password required to sign in to the Web UI ("请输入密钥").
     pub web_ui_password: Option<String>,
+    /// IP allowlist for the Web UI. Comma- or newline-separated entries: a single
+    /// IP (`192.168.1.10`), an IP range (`192.168.1.10-192.168.1.50` or
+    /// `192.168.1.10-50`), or a C segment (`192.168.1.*` / `192.168.1.0/24`).
+    /// Leave empty to allow every client that can reach the listener.
+    ///
+    /// Default: ""
+    pub web_ui_allowlist: Option<String>,
     /// How thinking blocks should be displayed by default in the agent panel.
     ///
     /// Default: auto

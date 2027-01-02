@@ -8,7 +8,9 @@
 //! single WebSocket connection.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::{Path, PathBuf};
+use std::str::FromStr as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,6 +21,7 @@ use acp_thread::{
 use agent_client_protocol::v2::schema as acp_v2;
 use agent_settings::{AgentProfile, AgentProfileId, AgentSettings};
 use anyhow::{Context as _, Result, bail};
+use db::kvp::KeyValueStore;
 use fs::Fs;
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
@@ -27,12 +30,13 @@ use gpui::{
 };
 use language_model::{LanguageModel, LanguageModelRegistry, SelectedModel};
 use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use settings::{LanguageModelSelection, Settings as _, SettingsStore, ToolPermissionMode};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
-use workspace::{MultiWorkspace, OpenMode, PathList};
+use workspace::{MultiWorkspace, OpenMode, PathList, ProjectGroupKey, RemovalIntent};
 
 use crate::agent_panel::CreateThreadOptions;
 use crate::conversation_view::RootThreadUpdated;
@@ -44,6 +48,17 @@ use crate::{Agent, AgentPanel, AgentThreadSource, ConversationView, StateChange}
 const INDEX_HTML: &str = include_str!("web_ui/index.html");
 
 const FLUSH_DELAY: Duration = Duration::from_millis(120);
+const PROJECT_STATE_KEY: &str = "web_ui_project_state";
+
+#[derive(Default, Serialize, Deserialize)]
+struct ProjectUiState {
+    #[serde(default)]
+    names: HashMap<String, String>,
+    #[serde(default)]
+    order: Vec<String>,
+    #[serde(default)]
+    hidden: HashSet<String>,
+}
 
 struct GlobalWebUiServer(#[allow(dead_code)] Entity<WebUiServer>);
 
@@ -69,15 +84,18 @@ struct ListenerConfig {
 struct SharedState {
     outbound: broadcast::Sender<Arc<str>>,
     password: Arc<RwLock<String>>,
+    allowlist: Arc<RwLock<String>>,
     commands_tx: mpsc::UnboundedSender<Value>,
 }
 
 pub struct WebUiServer {
     outbound: broadcast::Sender<Arc<str>>,
     password: Arc<RwLock<String>>,
+    allowlist: Arc<RwLock<String>>,
     config: ListenerConfig,
     server_task: Option<Task<()>>,
     commands_tx: mpsc::UnboundedSender<Value>,
+    project_state: ProjectUiState,
     watched_conversations: HashMap<ThreadId, (Entity<ConversationView>, Vec<Subscription>)>,
     watched_threads: HashMap<ThreadId, (Entity<AcpThread>, Subscription)>,
     pending_sends: HashMap<ThreadId, Vec<String>>,
@@ -95,6 +113,13 @@ impl WebUiServer {
 
         let settings = AgentSettings::get_global(cx);
         let password = Arc::new(RwLock::new(settings.web_ui_password.clone()));
+        let allowlist = Arc::new(RwLock::new(settings.web_ui_allowlist.clone()));
+        let project_state = KeyValueStore::global(cx)
+            .read_kvp(PROJECT_STATE_KEY)
+            .ok()
+            .flatten()
+            .and_then(|json| serde_json::from_str::<ProjectUiState>(&json).ok())
+            .unwrap_or_default();
         let config = ListenerConfig {
             enabled: settings.web_ui_enabled,
             port: settings.web_ui_port,
@@ -143,9 +168,11 @@ impl WebUiServer {
         let mut server = Self {
             outbound,
             password,
+            allowlist,
             config,
             server_task: None,
             commands_tx,
+            project_state,
             watched_conversations: HashMap::default(),
             watched_threads: HashMap::default(),
             pending_sends: HashMap::default(),
@@ -162,6 +189,7 @@ impl WebUiServer {
     fn apply_settings(&mut self, cx: &mut Context<Self>) {
         let settings = AgentSettings::get_global(cx);
         *self.password.write() = settings.web_ui_password.clone();
+        *self.allowlist.write() = settings.web_ui_allowlist.clone();
         let config = ListenerConfig {
             enabled: settings.web_ui_enabled,
             port: settings.web_ui_port,
@@ -184,6 +212,7 @@ impl WebUiServer {
         let state = Arc::new(SharedState {
             outbound: self.outbound.clone(),
             password: self.password.clone(),
+            allowlist: self.allowlist.clone(),
             commands_tx: self.commands_tx.clone(),
         });
         let task = gpui_tokio::Tokio::spawn(cx, async move {
@@ -276,6 +305,7 @@ impl WebUiServer {
             "web_ui_port": settings.web_ui_port,
             "web_ui_bind": settings.web_ui_bind,
             "web_ui_password": settings.web_ui_password,
+            "web_ui_allowlist": settings.web_ui_allowlist,
             "default_model": settings.default_model.as_ref().map(|model| json!({
                 "provider": model.provider.0,
                 "model": model.model,
@@ -317,6 +347,7 @@ impl WebUiServer {
         }
 
         let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+        let project_names = &self.project_state.names;
         let ensure_group = |groups: &mut BTreeMap<String, Group>, paths: &PathList, open: bool| -> String {
             let path_vec: Vec<String> = paths
                 .paths()
@@ -324,7 +355,7 @@ impl WebUiServer {
                 .map(|path| path.display().to_string())
                 .collect();
             let key = path_vec.join("\n");
-            let name = path_vec
+            let default_name = path_vec
                 .first()
                 .map(|path| {
                     Path::new(path)
@@ -333,6 +364,11 @@ impl WebUiServer {
                         .unwrap_or_else(|| path.clone())
                 })
                 .unwrap_or_else(|| "未命名项目".to_string());
+            let name = project_names
+                .get(&key)
+                .filter(|name| !name.trim().is_empty())
+                .cloned()
+                .unwrap_or(default_name);
             let group = groups.entry(key.clone()).or_insert_with(|| Group {
                 name,
                 paths: path_vec,
@@ -343,6 +379,7 @@ impl WebUiServer {
             group.open |= open;
             key
         };
+        let hidden = &self.project_state.hidden;
 
         if let Some(store) = ThreadMetadataStore::try_global(cx) {
             let store = store.read(cx);
@@ -357,6 +394,15 @@ impl WebUiServer {
                 } else {
                     meta.main_worktree_paths()
                 };
+                let hidden_key = group_paths
+                    .paths()
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if hidden.contains(&hidden_key) {
+                    continue;
+                }
                 let key = ensure_group(&mut groups, group_paths, false);
                 let display_time = meta.interacted_at.unwrap_or(meta.updated_at);
                 let running = self.thread_status(&meta.thread_id, cx) == "generating";
@@ -394,6 +440,15 @@ impl WebUiServer {
                 if paths.is_empty() {
                     continue;
                 }
+                let hidden_key = paths
+                    .paths()
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if hidden.contains(&hidden_key) {
+                    continue;
+                }
                 ensure_group(&mut groups, &paths, true);
             }
         }
@@ -405,6 +460,25 @@ impl WebUiServer {
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (None, None) => a.name.cmp(&b.name),
         });
+        if !self.project_state.order.is_empty() {
+            let order_index: HashMap<&str, usize> = self
+                .project_state
+                .order
+                .iter()
+                .enumerate()
+                .map(|(index, key)| (key.as_str(), index))
+                .collect();
+            sorted_groups.sort_by(|a, b| {
+                let a_key = a.paths.join("\n");
+                let b_key = b.paths.join("\n");
+                match (order_index.get(a_key.as_str()), order_index.get(b_key.as_str())) {
+                    (Some(a_index), Some(b_index)) => a_index.cmp(b_index),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                }
+            });
+        }
 
         sorted_groups
             .into_iter()
@@ -694,6 +768,11 @@ impl WebUiServer {
             "set_profile" => self.set_profile(command, cx),
             "rename_thread" => self.rename_thread(command, cx),
             "archive_thread" => self.archive_thread(command, cx),
+            "browse_dir" => self.browse_dir(command, cx),
+            "create_dir" => self.create_dir(command, cx),
+            "rename_project" => self.rename_project(command, cx),
+            "move_project" => self.move_project(command, cx),
+            "remove_project" => self.remove_project(command, cx),
             _ => {}
         }
     }
@@ -743,6 +822,10 @@ impl WebUiServer {
                     return;
                 }
             }
+        }
+
+        if let Some(paths) = &paths {
+            self.unhide_project_paths(paths, cx);
         }
 
         let server = cx.entity().downgrade();
@@ -963,6 +1046,12 @@ impl WebUiServer {
         work_dirs: Option<PathList>,
         cx: &mut Context<Self>,
     ) {
+        let path_strings: Vec<String> = paths
+            .paths()
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        self.unhide_project_paths(&path_strings, cx);
         let Some(handle) = cx
             .windows()
             .into_iter()
@@ -1315,6 +1404,293 @@ impl WebUiServer {
         self.schedule_flush(cx);
     }
 
+    fn save_project_state(&self, cx: &mut Context<Self>) {
+        let Ok(json) = serde_json::to_string(&self.project_state) else {
+            return;
+        };
+        let kvp = KeyValueStore::global(cx);
+        cx.background_spawn(async move {
+            if let Err(error) = kvp.write_kvp(PROJECT_STATE_KEY.to_string(), json).await {
+                log::error!("failed to save Web UI project state: {error:#}");
+            }
+        })
+        .detach();
+    }
+
+    fn unhide_project_paths(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        let key = paths.join("\n");
+        if self.project_state.hidden.remove(&key) {
+            self.save_project_state(cx);
+            self.threads_dirty = true;
+        }
+    }
+
+    fn browse_dir(&mut self, command: Value, _cx: &mut Context<Self>) {
+        let requested = command
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        match list_directories(&requested) {
+            Ok(listing) => self.broadcast(listing),
+            Err(error) => self.broadcast(json!({
+                "type": "dir_error",
+                "path": requested,
+                "message": format!("{error:#}"),
+            })),
+        }
+    }
+
+    fn create_dir(&mut self, command: Value, _cx: &mut Context<Self>) {
+        let parent = command
+            .get("parent")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let name = command
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if parent.is_empty() {
+            self.broadcast(json!({"type": "dir_error", "message": "请先进入一个文件夹"}));
+            return;
+        }
+        if name.is_empty() || name.contains(['/', '\\']) || name == "." || name == ".." {
+            self.broadcast(json!({"type": "dir_error", "message": "文件夹名称无效"}));
+            return;
+        }
+        let target = Path::new(&parent).join(&name);
+        if target.exists() {
+            if !target.is_dir() {
+                self.broadcast(json!({
+                    "type": "dir_error",
+                    "message": format!("已存在同名文件：{}", target.display()),
+                }));
+                return;
+            }
+        } else if let Err(error) = std::fs::create_dir(&target) {
+            self.broadcast(json!({
+                "type": "dir_error",
+                "message": format!("无法创建文件夹：{error}"),
+            }));
+            return;
+        }
+        match dir_listing(&target) {
+            Ok(listing) => self.broadcast(listing),
+            Err(error) => self.broadcast(json!({
+                "type": "dir_error",
+                "message": format!("{error:#}"),
+            })),
+        }
+    }
+
+    fn rename_project(&mut self, command: Value, cx: &mut Context<Self>) {
+        let paths = command_paths(&command);
+        if paths.is_empty() {
+            return;
+        }
+        let key = paths.join("\n");
+        let name = command
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            self.project_state.names.remove(&key);
+        } else {
+            self.project_state.names.insert(key, name);
+        }
+        self.save_project_state(cx);
+        self.threads_dirty = true;
+        self.schedule_flush(cx);
+    }
+
+    fn move_project(&mut self, command: Value, cx: &mut Context<Self>) {
+        let paths = command_paths(&command);
+        if paths.is_empty() {
+            return;
+        }
+        let key = paths.join("\n");
+        let direction = command
+            .get("direction")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let groups = self.thread_groups(cx);
+        let mut order: Vec<String> = groups
+            .iter()
+            .filter_map(|group| group.get("key").and_then(Value::as_str).map(String::from))
+            .collect();
+        let Some(index) = order.iter().position(|item| *item == key) else {
+            return;
+        };
+        let swap_with = match direction {
+            "up" => index.checked_sub(1),
+            "down" => (index + 1 < order.len()).then_some(index + 1),
+            _ => None,
+        };
+        if let Some(other) = swap_with {
+            order.swap(index, other);
+        }
+        self.project_state.order = order;
+        self.save_project_state(cx);
+        self.threads_dirty = true;
+        self.schedule_flush(cx);
+    }
+
+    /// Drops Web UI references to conversations belonging to `paths` so the
+    /// project's workspace (and its file handles) can be released when the
+    /// project is removed.
+    fn forget_project_threads(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        let key = paths.join("\n");
+        let Some(store) = ThreadMetadataStore::try_global(cx) else {
+            return;
+        };
+        let thread_ids: Vec<ThreadId> = store
+            .read(cx)
+            .entries()
+            .filter(|meta| {
+                let group_paths = if meta.main_worktree_paths().is_empty() {
+                    meta.folder_paths()
+                } else {
+                    meta.main_worktree_paths()
+                };
+                let group_key = group_paths
+                    .paths()
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                group_key == key
+            })
+            .map(|meta| meta.thread_id)
+            .collect();
+        for thread_id in thread_ids {
+            self.watched_conversations.remove(&thread_id);
+            self.watched_threads.remove(&thread_id);
+            self.pending_sends.remove(&thread_id);
+            self.dirty.remove(&thread_id);
+        }
+    }
+
+    fn remove_project(&mut self, command: Value, cx: &mut Context<Self>) {
+        let paths = command_paths(&command);
+        if paths.is_empty() {
+            return;
+        }
+        let key = paths.join("\n");
+        let delete_dir = command.get("delete_dir").and_then(Value::as_bool);
+        let dir = paths.first().map(PathBuf::from);
+        if delete_dir.is_none()
+            && let Some(dir) = dir.as_ref()
+            && dir.is_dir()
+            && directory_is_empty(dir)
+        {
+            self.broadcast(json!({
+                "type": "project_remove_confirm",
+                "paths": paths,
+                "empty": true,
+            }));
+            return;
+        }
+        self.project_state.hidden.insert(key);
+        self.save_project_state(cx);
+        self.threads_dirty = true;
+        self.schedule_flush(cx);
+        self.forget_project_threads(&paths, cx);
+
+        let path_list = PathList::new(&paths);
+        let dir_for_task = dir.clone();
+        let server = cx.entity().downgrade();
+        let handle = cx
+            .windows()
+            .into_iter()
+            .find_map(|handle| handle.downcast::<MultiWorkspace>());
+        if let Some(handle) = handle {
+            let _ = handle.update(cx, |multi_workspace, window, cx| {
+                let group_key = ProjectGroupKey::new(None, path_list);
+                // Close every live workspace in the group, including ones that
+                // are held but not pinned (Web UI threads can open projects in
+                // the background). remove_project_group only closes pinned
+                // workspaces, which left file handles open and made directory
+                // deletion fail with os error 32.
+                let workspaces: Vec<_> = multi_workspace
+                    .workspaces()
+                    .filter(|workspace| {
+                        workspace.read(cx).project_group_key(cx) == group_key
+                    })
+                    .cloned()
+                    .collect();
+                let close_task = if workspaces.is_empty() {
+                    multi_workspace.remove_project_group(&group_key, window, cx)
+                } else {
+                    multi_workspace.remove(
+                        workspaces,
+                        RemovalIntent::CloseProject,
+                        window,
+                        cx,
+                    )
+                };
+                cx.spawn_in(window, async move |_multi_workspace, cx| {
+                    // Wait for the workspace to close so its file watchers and
+                    // project handles release the folder before deleting it.
+                    let _ = close_task.await;
+                    let mut error_message = None;
+                    if delete_dir == Some(true)
+                        && let Some(dir) = dir_for_task.as_ref()
+                        && dir.is_dir()
+                    {
+                        if !directory_is_empty(dir) {
+                            error_message = Some("文件夹不为空，已移除项目但未删除目录".to_string());
+                        } else {
+                            // Handles can take a moment to be released after
+                            // the workspace closes, so retry briefly.
+                            let mut last_error = None;
+                            for attempt in 0..25 {
+                                match std::fs::remove_dir(dir) {
+                                    Ok(()) => {
+                                        last_error = None;
+                                        break;
+                                    }
+                                    Err(error) => {
+                                        last_error = Some(error);
+                                        if attempt < 24 {
+                                            cx.background_executor()
+                                                .timer(Duration::from_millis(100))
+                                                .await;
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(error) = last_error {
+                                error_message = Some(format!("无法删除目录：{error}"));
+                            }
+                        }
+                    }
+                    let _ = server.update(cx, |server, cx| {
+                        if let Some(message) = error_message {
+                            server.broadcast(json!({"type": "error", "message": message}));
+                        }
+                        server.threads_dirty = true;
+                        server.schedule_flush(cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            });
+        } else if delete_dir == Some(true)
+            && let Some(dir) = dir.as_ref()
+            && dir.is_dir()
+            && directory_is_empty(dir)
+        {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+
     fn update_settings(&mut self, patch: Value, cx: &mut Context<Self>) {
         let patch = patch.clone();
         SettingsStore::global(cx).update_settings_file(<dyn Fs>::global(cx), move |content, _| {
@@ -1338,6 +1714,9 @@ impl WebUiServer {
             }
             if let Some(value) = patch.get("web_ui_password").and_then(Value::as_str) {
                 agent.web_ui_password = Some(value.trim().to_string());
+            }
+            if let Some(value) = patch.get("web_ui_allowlist").and_then(Value::as_str) {
+                agent.web_ui_allowlist = Some(value.trim().to_string());
             }
             if let Some(value) = patch.get("default_profile").and_then(Value::as_str) {
                 agent.default_profile = Some(value.to_string().into());
@@ -1690,6 +2069,196 @@ fn with_agent_panel_mut<R>(
     }
 }
 
+fn command_paths(command: &Value) -> Vec<String> {
+    command
+        .get("paths")
+        .and_then(Value::as_array)
+        .map(|paths| {
+            paths
+                .iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn directory_is_empty(path: &Path) -> bool {
+    std::fs::read_dir(path)
+        .map(|mut entries| entries.next().is_none())
+        .unwrap_or(false)
+}
+
+fn dir_listing(path: &Path) -> Result<Value> {
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(path)
+        .with_context(|| format!("无法读取目录 {}", path.display()))?
+    {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        entries.push(json!({
+            "name": entry.file_name().to_string_lossy().to_string(),
+            "path": entry.path().display().to_string(),
+        }));
+    }
+    entries.sort_by(|a, b| {
+        let a_name = a["name"].as_str().unwrap_or_default().to_lowercase();
+        let b_name = b["name"].as_str().unwrap_or_default().to_lowercase();
+        a_name.cmp(&b_name)
+    });
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| parent.display().to_string());
+    Ok(json!({
+        "type": "dir_listing",
+        "path": path.display().to_string(),
+        "parent": parent,
+        "entries": entries,
+    }))
+}
+
+fn list_directories(requested: &str) -> Result<Value> {
+    if requested.is_empty() {
+        #[cfg(target_os = "windows")]
+        {
+            let mut entries = Vec::new();
+            for letter in b'A'..=b'Z' {
+                let root = format!("{}:\\", letter as char);
+                if Path::new(&root).is_dir() {
+                    entries.push(json!({
+                        "name": format!("{}:", letter as char),
+                        "path": root,
+                    }));
+                }
+            }
+            return Ok(json!({
+                "type": "dir_listing",
+                "path": "",
+                "parent": null,
+                "entries": entries,
+                "roots": true,
+            }));
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            return dir_listing(Path::new("/"));
+        }
+    }
+    let path = Path::new(requested);
+    if !path.is_dir() {
+        bail!("目录不存在：{}", path.display());
+    }
+    dir_listing(path)
+}
+
+fn normalize_client_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(v6),
+        },
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+    }
+}
+
+fn ip_matches_rule(rule: &str, ip: IpAddr) -> bool {
+    let rule = rule.trim();
+    if rule.is_empty() {
+        return false;
+    }
+    if rule == "*" {
+        return true;
+    }
+    if let Some(prefix) = rule.strip_suffix(".*") {
+        let octets: Option<Vec<u8>> = prefix.split('.').map(|octet| octet.parse::<u8>().ok()).collect();
+        if let (Some(octets), IpAddr::V4(v4)) = (octets, ip)
+            && !octets.is_empty()
+            && octets.len() <= 3
+        {
+            let value = v4.octets();
+            return octets
+                .iter()
+                .enumerate()
+                .all(|(index, octet)| value[index] == *octet);
+        }
+        return false;
+    }
+    if let Some((addr, prefix)) = rule.split_once('/') {
+        let Ok(addr) = IpAddr::from_str(addr.trim()) else {
+            return false;
+        };
+        let Ok(prefix) = prefix.trim().parse::<u32>() else {
+            return false;
+        };
+        return match (normalize_client_ip(addr), ip) {
+            (IpAddr::V4(network), IpAddr::V4(client)) if prefix <= 32 => {
+                let mask = if prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - prefix)
+                };
+                (u32::from(network) & mask) == (u32::from(client) & mask)
+            }
+            (IpAddr::V6(network), IpAddr::V6(client)) if prefix <= 128 => {
+                let mask = if prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - prefix)
+                };
+                (u128::from(network) & mask) == (u128::from(client) & mask)
+            }
+            _ => false,
+        };
+    }
+    if let Some((start, end)) = rule.split_once('-') {
+        let start = start.trim();
+        let end = end.trim();
+        let Ok(IpAddr::V4(start_v4)) = IpAddr::from_str(start) else {
+            return false;
+        };
+        let end_v4 = if let Ok(IpAddr::V4(v4)) = IpAddr::from_str(end) {
+            v4
+        } else if let Ok(last) = end.parse::<u8>() {
+            let s = start_v4.octets();
+            Ipv4Addr::new(s[0], s[1], s[2], last)
+        } else {
+            return false;
+        };
+        if let IpAddr::V4(client) = ip {
+            let start = u32::from(start_v4);
+            let end = u32::from(end_v4);
+            let client = u32::from(client);
+            return client >= start.min(end) && client <= start.max(end);
+        }
+        return false;
+    }
+    match IpAddr::from_str(rule) {
+        Ok(rule_ip) => normalize_client_ip(rule_ip) == ip,
+        Err(_) => false,
+    }
+}
+
+fn ip_allowed(allowlist: &str, ip: IpAddr) -> bool {
+    let rules: Vec<&str> = allowlist
+        .split(|c: char| c == ',' || c == ';' || c == '\n' || c == '\r' || c.is_whitespace())
+        .map(str::trim)
+        .filter(|rule| !rule.is_empty())
+        .collect();
+    if rules.is_empty() {
+        return true;
+    }
+    let ip = normalize_client_ip(ip);
+    rules.iter().any(|rule| ip_matches_rule(rule, ip))
+}
+
 async fn run_accept_loop(listener: TcpListener, state: Arc<SharedState>) -> Result<()> {
     loop {
         let (stream, peer) = listener
@@ -1726,6 +2295,35 @@ async fn handle_connection(stream: TcpStream, state: Arc<SharedState>) -> Result
     let path = parts.next().unwrap_or_default();
     let path_only = path.split('?').next().unwrap_or(path);
     let is_websocket = head_text.to_ascii_lowercase().contains("upgrade: websocket");
+    let mut stream = stream;
+
+    let peer_ip = stream.peer_addr().ok().map(|addr| addr.ip());
+    let allowed = peer_ip.is_none_or(|ip| ip_allowed(&state.allowlist.read(), ip));
+    if !allowed {
+        let ip = peer_ip.map(|ip| ip.to_string()).unwrap_or_default();
+        log::info!("Web UI rejected connection from {ip}: not in allowlist");
+        let mut drained = Vec::new();
+        let mut chunk = [0u8; 2048];
+        while !drained.windows(4).any(|window| window == b"\r\n\r\n")
+            && drained.len() < 64 * 1024
+        {
+            match tokio::time::timeout(Duration::from_secs(2), stream.read(&mut chunk)).await {
+                Ok(Ok(0)) | Err(_) => break,
+                Ok(Ok(n)) => drained.extend_from_slice(&chunk[..n]),
+                Ok(Err(_)) => break,
+            }
+        }
+        let body = format!("Forbidden: {ip} is not in the Web UI allowlist\n");
+        let header = format!(
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(header.as_bytes()).await;
+        let _ = stream.write_all(body.as_bytes()).await;
+        let _ = stream.flush().await;
+        let _ = stream.shutdown().await;
+        return Ok(());
+    }
 
     if is_websocket && path_only == "/ws" {
         return handle_websocket(stream, state).await;
@@ -1743,7 +2341,6 @@ async fn handle_connection(stream: TcpStream, state: Arc<SharedState>) -> Result
     // Consume the HTTP request head before responding; closing a socket with
     // unread request bytes pending makes Windows send RST, which can truncate
     // the response.
-    let mut stream = stream;
     let mut drained = Vec::new();
     let mut chunk = [0u8; 2048];
     while !drained.windows(4).any(|window| window == b"\r\n\r\n") && drained.len() < 64 * 1024 {
@@ -1762,6 +2359,35 @@ async fn handle_connection(stream: TcpStream, state: Arc<SharedState>) -> Result
     stream.flush().await?;
     let _ = stream.shutdown().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allowlist_matches_single_ip_range_and_c_segment() {
+        let ip = |s: &str| IpAddr::from_str(s).unwrap();
+        assert!(ip_allowed("", ip("192.168.1.10")));
+        assert!(ip_allowed("10.0.0.1", ip("10.0.0.1")));
+        assert!(!ip_allowed("10.0.0.1", ip("10.0.0.2")));
+        assert!(ip_allowed("192.168.1.10-192.168.1.50", ip("192.168.1.10")));
+        assert!(ip_allowed("192.168.1.10-192.168.1.50", ip("192.168.1.30")));
+        assert!(!ip_allowed("192.168.1.10-192.168.1.50", ip("192.168.1.51")));
+        assert!(ip_allowed("192.168.1.10-50", ip("192.168.1.50")));
+        assert!(ip_allowed("192.168.1.*", ip("192.168.1.77")));
+        assert!(!ip_allowed("192.168.1.*", ip("192.168.2.77")));
+        assert!(ip_allowed("172.18.*", ip("172.18.155.242")));
+        assert!(!ip_allowed("172.18.*", ip("172.19.0.1")));
+        assert!(ip_allowed("10.*", ip("10.2.3.4")));
+        assert!(ip_allowed("192.168.1.0/24", ip("192.168.1.200")));
+        assert!(!ip_allowed("192.168.1.0/24", ip("192.168.2.1")));
+        assert!(ip_allowed("10.0.0.1, 192.168.1.*\n172.16.0.1-172.16.0.9", ip("172.16.0.5")));
+        assert!(!ip_allowed("10.0.0.1, 192.168.1.*", ip("172.16.0.5")));
+        assert!(ip_allowed("*", ip("8.8.8.8")));
+        assert!(ip_allowed("::1", ip("::1")));
+        assert!(ip_allowed("192.168.1.10", ip("::ffff:192.168.1.10")));
+    }
 }
 
 async fn handle_websocket(stream: TcpStream, state: Arc<SharedState>) -> Result<()> {

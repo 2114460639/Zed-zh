@@ -1202,6 +1202,15 @@ mod tests {
             },
             thinking_display: Default::default(),
             terminal_output_limit_bytes: agent_settings::DEFAULT_TERMINAL_OUTPUT_LIMIT_BYTES,
+            browser_cdp_url: agent_settings::DEFAULT_BROWSER_CDP_URL.to_string(),
+            provider_quotas: Default::default(),
+            quota_ai_parse: true,
+            quota_parser_model: None,
+            web_ui_enabled: false,
+            web_ui_port: agent_settings::DEFAULT_WEB_UI_PORT,
+            web_ui_bind: agent_settings::DEFAULT_WEB_UI_BIND.to_string(),
+            web_ui_password: String::new(),
+            web_ui_allowlist: String::new(),
         };
 
         cx.update(|cx| {

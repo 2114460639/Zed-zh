@@ -210,7 +210,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation M
 .group-toggle.collapsed .chev { transform: rotate(-90deg); }
 .group-toggle .folder { color: var(--muted); display: inline-flex; }
 .group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-add {
+.group-add, .group-more {
   width: 26px;
   height: 26px;
   display: inline-flex;
@@ -221,8 +221,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation M
   opacity: .5;
   flex-shrink: 0;
 }
+.group-more { opacity: 0; }
 .group-head:hover .group-add, .group-add:focus-visible { opacity: 1; }
-.group-add:hover { background: var(--panel-2); color: var(--text); }
+.group-head:hover .group-more, .group-more:focus-visible { opacity: 1; }
+.group-add:hover, .group-more:hover { background: var(--panel-2); color: var(--text); }
 .group-threads { display: flex; flex-direction: column; gap: 1px; padding-left: 10px; }
 .group-empty { padding: 4px 8px 6px 26px; color: var(--muted); font-size: 12.5px; }
 .thread-row {
@@ -593,6 +595,19 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
   font-size: 13px;
 }
 .field input:focus, .field select:focus { border-color: var(--accent); }
+.field.field-column { flex-direction: column; align-items: stretch; gap: 8px; }
+.field textarea {
+  width: 100%;
+  min-height: 74px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  outline: none;
+  font-size: 13px;
+  resize: vertical;
+}
+.field textarea:focus { border-color: var(--accent); }
 .switch { position: relative; display: inline-block; width: 38px; height: 22px; flex-shrink: 0; }
 .switch input { opacity: 0; width: 0; height: 0; }
 .switch .slider { position: absolute; cursor: pointer; inset: 0; background: #3a3f4b; border-radius: 22px; transition: .15s; }
@@ -671,6 +686,51 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
 .modal-input:focus { border-color: var(--accent); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
+/* ---------- netdisk-style folder picker ---------- */
+.folder-modal {
+  width: 100%;
+  max-width: 560px;
+  height: min(74vh, 660px);
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.folder-modal-head {
+  padding: 16px 18px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.folder-selected { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
+.folder-selected .label { color: var(--muted); flex-shrink: 0; }
+.folder-selected .path { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-crumb-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.folder-crumbs { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; flex: 1; min-width: 0; font-size: 12.5px; }
+.folder-crumb { padding: 2px 6px; border-radius: 6px; color: var(--muted); white-space: nowrap; }
+.folder-crumb:hover { background: var(--panel-2); color: var(--text); }
+.folder-crumb.current { color: var(--text); font-weight: 600; }
+.folder-crumb-sep { color: var(--muted); opacity: .55; }
+.folder-tools { display: flex; gap: 4px; flex-shrink: 0; }
+.folder-tool { padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel-2); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.folder-tool:hover { color: var(--text); border-color: var(--accent); }
+.folder-tool:disabled { opacity: .45; cursor: default; }
+.folder-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; }
+.folder-list { display: flex; flex-direction: column; gap: 2px; }
+.folder-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 8px; text-align: left; font-size: 13.5px; }
+.folder-row:hover { background: var(--panel-2); }
+.folder-row .folder-icon { color: #e3b341; display: inline-flex; flex-shrink: 0; }
+.folder-row .folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-row .folder-arrow { color: var(--muted); display: inline-flex; flex-shrink: 0; }
+.folder-empty { min-height: 240px; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.folder-empty .big-folder { color: #e3b341; opacity: .9; display: inline-flex; }
+.folder-empty .refresh-link { color: var(--accent); }
+.folder-prompt { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--border); background: var(--panel-2); }
+.folder-prompt input { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); outline: none; font-size: 13px; }
+.folder-prompt input:focus { border-color: var(--accent); }
+.folder-footer { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-top: 1px solid var(--border); background: var(--panel); }
+.folder-footer .btn { flex: 1; justify-content: center; }
+
 /* ---------- toast ---------- */
 .toast {
   position: fixed;
@@ -723,10 +783,16 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
   .permission-bar { padding: 8px 10px 0; }
   .field { flex-direction: column; align-items: stretch; gap: 6px; }
   .field input[type="text"], .field input[type="number"], .field input[type="password"], .field select { width: 100%; max-width: none; }
+  .field textarea { width: 100%; }
+  .folder-modal { height: 82vh; max-width: none; }
+  .folder-footer { gap: 6px; padding: 10px 12px; }
+  .folder-footer .btn { padding: 8px 4px; font-size: 12.5px; }
+  .folder-modal-head { padding: 14px 12px 8px; }
+  .folder-body { padding: 8px; }
   .settings-view { padding: 16px 12px 30px; }
   .thread-row .thread-actions { display: flex; }
   .thread-row .thread-time { display: none; }
-  .group-add { opacity: 1; }
+  .group-add, .group-more { opacity: 1; }
 }
 </style>
 </head>
@@ -748,7 +814,7 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     <div class="sidebar-head">
       <div class="brand"><div class="logo-mini">Z</div><span>Zed</span></div>
       <div class="head-actions">
-        <button id="new-thread-global" class="icon-btn" data-icon="plus" title="在当前项目新建对话"></button>
+        <button id="new-thread-global" class="icon-btn" data-icon="plus" title="打开新项目"></button>
         <button id="open-settings" class="icon-btn" data-icon="gear" title="设置"></button>
       </div>
     </div>
@@ -821,7 +887,11 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     stop: '<rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.4" fill="currentColor" stroke="none"/>',
     back: '<path d="M10 3L5 8l5 5"/>',
     check: '<path d="M3 8.5l3.2 3.2L13 4.8"/>',
-    menu: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>'
+    menu: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
+    dots: '<circle cx="3.2" cy="8" r="1.15" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.15" fill="currentColor" stroke="none"/><circle cx="12.8" cy="8" r="1.15" fill="currentColor" stroke="none"/>',
+    refresh: '<path d="M13 8a5 5 0 1 1-1.46-3.54M13 2.5V5h-2.5"/>',
+    up: '<path d="M8 12.5V3.5M4.5 7L8 3.5 11.5 7"/>',
+    arrowRight: '<path d="M6 3.5L10.5 8 6 12.5"/>'
   };
 
   function icon(name, size) {
@@ -858,7 +928,8 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     renamingId: null,
     view: "chat",
     settingsDirty: false,
-    pendingAuth: false
+    pendingAuth: false,
+    folderPicker: null
   };
 
   var collapsed = {};
@@ -1216,6 +1287,32 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
         }
         toast((msg && msg.message) || "发生错误");
         break;
+      case "dir_listing":
+        if (state.folderPicker && (state.folderPicker.loading || state.folderPicker.pendingCreate || msg.path === state.folderPicker.pendingPath)) {
+          applyDirListing(msg);
+        }
+        break;
+      case "dir_error":
+        if (state.folderPicker) {
+          var picker = state.folderPicker;
+          if (picker.pendingCreate) {
+            picker.pendingCreate = false;
+            toast((msg && msg.message) || "无法创建文件夹");
+          } else if (picker.promptOpen) {
+            toast((msg && msg.message) || "无法创建文件夹");
+          } else if (!picker.fallbackTried) {
+            picker.fallbackTried = true;
+            requestDir("");
+          } else {
+            toast((msg && msg.message) || "无法读取目录");
+          }
+        } else {
+          toast((msg && msg.message) || "无法读取目录");
+        }
+        break;
+      case "project_remove_confirm":
+        showRemoveProjectConfirm(msg.paths || []);
+        break;
     }
   }
 
@@ -1277,13 +1374,13 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
       var threads = g.threads || [];
       var hasActive = threads.some(function (t) { return t.id === state.currentThreadId; });
       var isCollapsed = !!collapsed[key] && !hasActive;
-      html += '<div class="project-group">';
+      html += '<div class="project-group" data-gkey="' + escapeHtml(key) + '">';
       html += '<div class="group-head">';
       html += '<button class="group-toggle' + (isCollapsed ? " collapsed" : "") + '" data-gkey="' + escapeHtml(key) + '" title="' + escapeHtml((g.paths || []).join("\n")) + '">' +
         '<span class="chev">' + icon("chevron", 12) + '</span>' +
         '<span class="folder">' + icon("folder", 14) + '</span>' +
         '<span class="group-name">' + escapeHtml(g.name || "未命名项目") + '</span></button>';
-      html += '<button class="group-add" data-gadd="' + escapeHtml(key) + '" title="在 ' + escapeHtml(g.name || "该项目") + ' 新建对话">' + icon("plus", 14) + '</button>';
+      html += '<button class="group-more" data-gmenu="' + escapeHtml(key) + '" title="项目操作">' + icon("dots", 14) + '</button>';
       html += '</div>';
       if (!isCollapsed) {
         html += '<div class="group-threads">';
@@ -1621,7 +1718,7 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     }
   }
 
-  function openMenu(anchor, items) {
+  function openMenu(anchor, items, at) {
     closePopup();
     var el = document.createElement("div");
     el.className = "popup";
@@ -1639,7 +1736,7 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     }).join("");
     document.body.appendChild(el);
     popupEl = el;
-    popupAnchor = anchor;
+    popupAnchor = at ? null : anchor;
     el.addEventListener("click", function (ev) {
       var btn = ev.target.closest("[data-idx]");
       if (!btn) return;
@@ -1649,6 +1746,11 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     });
     if (window.innerWidth <= 640) {
       el.classList.add("sheet");
+    } else if (at) {
+      var w = el.offsetWidth;
+      var h = el.offsetHeight;
+      el.style.left = Math.max(8, Math.min(at.x, window.innerWidth - w - 8)) + "px";
+      el.style.top = Math.max(8, Math.min(at.y, window.innerHeight - h - 8)) + "px";
     } else {
       var rect = anchor.getBoundingClientRect();
       var w = el.offsetWidth;
@@ -1851,6 +1953,11 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
         toggleRow("set-quota-ai", !!s.quota_ai_parse, "AI 解析额度页面", "使用模型解析额度页面并固化为解析脚本") +
       "</div>" +
       '<div class="settings-section">' +
+        "<h2>访问控制</h2>" +
+        '<div class="field field-column"><div class="field-label"><span class="name">访问白名单</span><span class="hint">允许访问 Web UI 的客户端，逗号或换行分隔：单个 IP（192.168.1.10）、IP 范围（192.168.1.10-192.168.1.50）或 C 段（192.168.1.* / 192.168.1.0/24）；留空允许所有</span></div>' +
+          '<textarea id="set-web-ui-allowlist" rows="3" placeholder="例如 192.168.1.10, 192.168.1.20-192.168.1.60, 192.168.1.*">' + escapeHtml(s.web_ui_allowlist || "") + "</textarea></div>" +
+      "</div>" +
+      '<div class="settings-section">' +
         "<h2>可用的提供方与模型</h2>" +
         '<p class="desc">只读信息，提供方与模型请在桌面端「设置 → AI」中配置。</p>' +
         '<div class="provider-list">' + providersHtml + "</div>" +
@@ -1909,6 +2016,7 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     patch.tool_permission_default = $("set-perm-default").value;
     patch.browser_cdp_url = $("set-cdp-url").value.trim();
     patch.quota_ai_parse = $("set-quota-ai").checked;
+    patch.web_ui_allowlist = $("set-web-ui-allowlist").value.trim();
 
     state.settingsDirty = false;
     var s = state.meta && state.meta.settings;
@@ -1944,6 +2052,7 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
 
   // ---------- modal ----------
   function closeModal() {
+    if (state.folderPicker) state.folderPicker = null;
     $("modal-root").innerHTML = "";
   }
 
@@ -1965,6 +2074,257 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
         if (opts.onConfirm) opts.onConfirm();
       }
     });
+  }
+
+  // ---------- project menu ----------
+  function projectMenuItems(group) {
+    var paths = group.paths || [];
+    var idx = state.groups.indexOf(group);
+    return [
+      { header: group.name || "未命名项目" },
+      { label: "在「" + (group.name || "该项目") + "」开始新会话", onClick: function () { newThread(paths.length ? paths : null); } },
+      { label: "重命名", onClick: function () { openRenameProjectModal(group); } },
+      { label: "上移", disabled: idx <= 0, onClick: function () { sendCmd({ type: "move_project", paths: paths, direction: "up" }); } },
+      { label: "下移", disabled: idx < 0 || idx >= state.groups.length - 1, onClick: function () { sendCmd({ type: "move_project", paths: paths, direction: "down" }); } },
+      { label: "移除", onClick: function () { sendCmd({ type: "remove_project", paths: paths }); } }
+    ];
+  }
+
+  function openProjectMenu(anchor, group) {
+    toggleMenu(anchor, function () { return projectMenuItems(group); });
+  }
+
+  function openProjectMenuAt(x, y, group) {
+    openMenu(null, projectMenuItems(group), { x: x, y: y });
+  }
+
+  function openRenameProjectModal(group) {
+    closePopup();
+    closeModal();
+    var wrap = document.createElement("div");
+    wrap.className = "modal-backdrop";
+    wrap.innerHTML = '<div class="modal"><h3>重命名项目</h3><p>修改 Web UI 中显示的项目名称，不会重命名磁盘上的文件夹。</p>' +
+      '<input id="rename-project-input" class="modal-input" type="text" maxlength="60" placeholder="项目名称" autocomplete="off">' +
+      '<div class="modal-actions"><button class="btn" data-modal="cancel">取消</button><button class="btn primary" data-modal="ok">保存</button></div></div>';
+    $("modal-root").appendChild(wrap);
+    var input = document.getElementById("rename-project-input");
+    if (input) {
+      input.value = group.name || "";
+      setTimeout(function () { input.focus(); input.select(); }, 0);
+    }
+    function submit() {
+      var value = (input ? input.value : "").trim();
+      closeModal();
+      sendCmd({ type: "rename_project", paths: group.paths || [], name: value });
+    }
+    wrap.addEventListener("click", function (ev) {
+      if (ev.target === wrap || ev.target.closest('[data-modal="cancel"]')) { closeModal(); return; }
+      if (ev.target.closest('[data-modal="ok"]')) submit();
+    });
+    wrap.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" && ev.target === input) { ev.preventDefault(); submit(); }
+    });
+  }
+
+  function showRemoveProjectConfirm(paths) {
+    closeModal();
+    var group = findGroup(paths.join("\n"));
+    var name = group ? (group.name || "") : "";
+    if (!name && paths.length) name = String(paths[0]).split(/[\\/]/).filter(Boolean).pop() || paths[0];
+    var wrap = document.createElement("div");
+    wrap.className = "modal-backdrop";
+    wrap.innerHTML = '<div class="modal"><h3>移除项目</h3><p>文件夹「' + escapeHtml(name) + '」是空的，是否同时删除该目录？</p>' +
+      '<div class="modal-actions"><button class="btn" data-rm="cancel">取消</button><button class="btn" data-rm="keep">仅移除</button><button class="btn danger" data-rm="delete">同时删除目录</button></div></div>';
+    $("modal-root").appendChild(wrap);
+    wrap.addEventListener("click", function (ev) {
+      var btn = ev.target.closest("[data-rm]");
+      if (!btn && ev.target !== wrap) return;
+      var action = btn ? btn.getAttribute("data-rm") : "cancel";
+      closeModal();
+      if (action === "keep") sendCmd({ type: "remove_project", paths: paths, delete_dir: false });
+      else if (action === "delete") sendCmd({ type: "remove_project", paths: paths, delete_dir: true });
+    });
+  }
+
+  // ---------- netdisk-style folder picker ----------
+  function openFolderPicker() {
+    closePopup();
+    closeModal();
+    var start = "";
+    var cur = currentGroupPaths();
+    if (cur && cur.length) start = cur[0] || "";
+    state.folderPicker = {
+      path: start, parent: null, entries: [], roots: false,
+      pendingPath: start, fallbackTried: false, promptOpen: false,
+      pendingCreate: false, loading: true
+    };
+    var wrap = document.createElement("div");
+    wrap.className = "modal-backdrop";
+    wrap.innerHTML = '<div class="modal folder-modal">' +
+      '<div class="folder-modal-head">' +
+        '<div class="folder-selected"><span class="label">已选择文件夹：</span><span class="path" id="folder-current-path">—</span></div>' +
+        '<div class="folder-crumb-row"><div class="folder-crumbs" id="folder-crumbs"></div>' +
+          '<div class="folder-tools"><button type="button" class="folder-tool" id="folder-up" title="上一级">' + icon("up", 12) + ' 上一级</button>' +
+          '<button type="button" class="folder-tool" id="folder-refresh" title="刷新">' + icon("refresh", 12) + ' 刷新</button></div></div>' +
+      '</div>' +
+      '<div class="folder-body" id="folder-body"></div>' +
+      '<div id="folder-prompt-root"></div>' +
+      '<div class="folder-footer"><button type="button" class="btn primary" id="folder-select">选择文件夹</button><button type="button" class="btn" id="folder-new">新建文件夹</button><button type="button" class="btn" id="folder-cancel">取消</button></div>' +
+      '</div>';
+    $("modal-root").appendChild(wrap);
+    wrap.addEventListener("click", function (ev) {
+      if (ev.target === wrap) { closeFolderPicker(); return; }
+      if (ev.target.closest("#folder-cancel")) { closeFolderPicker(); return; }
+      if (ev.target.closest("#folder-select")) { selectFolder(); return; }
+      if (ev.target.closest("#folder-new")) { showNewFolderPrompt(); return; }
+      if (ev.target.closest("#folder-up")) {
+        var p = state.folderPicker;
+        if (p && p.parent != null) requestDir(p.parent);
+        return;
+      }
+      if (ev.target.closest("#folder-refresh") || ev.target.closest(".refresh-link")) {
+        var p2 = state.folderPicker;
+        if (p2) requestDir(p2.path);
+        return;
+      }
+      var crumb = ev.target.closest("[data-folder-path]");
+      if (crumb) { requestDir(crumb.getAttribute("data-folder-path")); return; }
+      var row = ev.target.closest(".folder-row");
+      if (row) { requestDir(row.getAttribute("data-path")); return; }
+    });
+    renderFolderPicker();
+    requestDir(start);
+  }
+
+  function closeFolderPicker() {
+    state.folderPicker = null;
+    closeModal();
+  }
+
+  function requestDir(path) {
+    if (!state.folderPicker) return;
+    state.folderPicker.pendingPath = path || "";
+    state.folderPicker.loading = true;
+    state.folderPicker.pendingCreate = false;
+    renderFolderPicker();
+    sendCmd({ type: "browse_dir", path: path || "" });
+  }
+
+  function applyDirListing(msg) {
+    var p = state.folderPicker;
+    if (!p) return;
+    p.path = msg.path || "";
+    p.pendingPath = p.path;
+    p.parent = msg.parent != null ? msg.parent : null;
+    p.entries = msg.entries || [];
+    p.roots = !!msg.roots;
+    p.loading = false;
+    p.pendingCreate = false;
+    if (p.promptOpen) {
+      p.promptOpen = false;
+      var root = $("folder-prompt-root");
+      if (root) root.innerHTML = "";
+    }
+    renderFolderPicker();
+  }
+
+  function folderCrumbs(path, roots) {
+    if (roots || !path) return [{ label: "此电脑", path: "" }];
+    if (/^[A-Za-z]:/.test(path)) {
+      var norm = path.replace(/\//g, "\\").replace(/\\+$/, "");
+      var parts = norm.split("\\").filter(Boolean);
+      var crumbs = [{ label: "此电脑", path: "" }];
+      var drive = parts.shift();
+      crumbs.push({ label: drive, path: drive + "\\" });
+      var acc = drive + "\\";
+      parts.forEach(function (part) {
+        acc = acc.replace(/\\+$/, "") + "\\" + part;
+        crumbs.push({ label: part, path: acc });
+      });
+      return crumbs;
+    }
+    var unixCrumbs = [{ label: "此电脑", path: "" }, { label: "/", path: "/" }];
+    var acc2 = "";
+    path.split("/").filter(Boolean).forEach(function (seg) {
+      acc2 += "/" + seg;
+      unixCrumbs.push({ label: seg, path: acc2 });
+    });
+    return unixCrumbs;
+  }
+
+  function renderFolderPicker() {
+    var p = state.folderPicker;
+    if (!p) return;
+    var cur = $("folder-current-path");
+    if (cur) cur.textContent = p.path || "尚未选择";
+    var crumbsEl = $("folder-crumbs");
+    if (crumbsEl) {
+      var crumbs = folderCrumbs(p.path, p.roots);
+      crumbsEl.innerHTML = crumbs.map(function (c, i) {
+        var cls = i === crumbs.length - 1 ? "folder-crumb current" : "folder-crumb";
+        return (i ? '<span class="folder-crumb-sep">/</span>' : "") +
+          '<button type="button" class="' + cls + '" data-folder-path="' + escapeHtml(c.path) + '">' + escapeHtml(c.label) + "</button>";
+      }).join("");
+    }
+    var up = $("folder-up");
+    if (up) up.disabled = p.parent == null;
+    var sel = $("folder-select");
+    if (sel) sel.disabled = !p.path;
+    var body = $("folder-body");
+    if (!body) return;
+    if (p.loading) {
+      body.innerHTML = '<div class="folder-empty"><div>正在读取…</div></div>';
+      return;
+    }
+    if (!p.entries.length) {
+      body.innerHTML = '<div class="folder-empty"><span class="big-folder">' + icon("folder", 56) + '</span><div>这里是空的</div><button type="button" class="refresh-link">刷新</button></div>';
+      return;
+    }
+    body.innerHTML = '<div class="folder-list">' + p.entries.map(function (entry) {
+      return '<button type="button" class="folder-row" data-path="' + escapeHtml(entry.path) + '">' +
+        '<span class="folder-icon">' + icon("folder", 18) + '</span>' +
+        '<span class="folder-name">' + escapeHtml(entry.name) + '</span>' +
+        '<span class="folder-arrow">' + icon("arrowRight", 13) + "</span></button>";
+    }).join("") + "</div>";
+  }
+
+  function showNewFolderPrompt() {
+    var p = state.folderPicker;
+    if (!p) return;
+    if (!p.path) { toast("请先进入一个文件夹"); return; }
+    p.promptOpen = true;
+    var root = $("folder-prompt-root");
+    if (!root) return;
+    root.innerHTML = '<div class="folder-prompt"><input id="new-folder-name" type="text" maxlength="80" placeholder="输入新文件夹名称" autocomplete="off">' +
+      '<button type="button" class="btn primary" id="new-folder-ok">确定</button>' +
+      '<button type="button" class="btn" id="new-folder-cancel">取消</button></div>';
+    var input = $("new-folder-name");
+    if (input) setTimeout(function () { input.focus(); }, 0);
+    function submit() {
+      var name = (input ? input.value : "").trim();
+      if (!name) { if (input) input.focus(); return; }
+      p.promptOpen = false;
+      p.pendingCreate = true;
+      root.innerHTML = "";
+      sendCmd({ type: "create_dir", parent: p.path, name: name });
+    }
+    $("new-folder-ok").onclick = submit;
+    $("new-folder-cancel").onclick = function () {
+      p.promptOpen = false;
+      root.innerHTML = "";
+    };
+    if (input) input.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); submit(); }
+      else if (ev.key === "Escape") { p.promptOpen = false; root.innerHTML = ""; }
+    });
+  }
+
+  function selectFolder() {
+    var p = state.folderPicker;
+    if (!p || !p.path) return;
+    var chosen = p.path;
+    closeFolderPicker();
+    newThread([chosen]);
   }
 
   // ---------- actions ----------
@@ -2122,11 +2482,11 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
   });
 
   $("project-list").addEventListener("click", function (ev) {
-    var addBtn = ev.target.closest("[data-gadd]");
-    if (addBtn) {
+    var menuBtn = ev.target.closest("[data-gmenu]");
+    if (menuBtn) {
       ev.stopPropagation();
-      var group = findGroup(addBtn.getAttribute("data-gadd"));
-      if (group) newThread(group.paths || null);
+      var group = findGroup(menuBtn.getAttribute("data-gmenu"));
+      if (group) openProjectMenu(menuBtn, group);
       return;
     }
     var toggle = ev.target.closest(".group-toggle");
@@ -2169,7 +2529,17 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     }
   });
 
-  $("new-thread-global").addEventListener("click", function () { toggleMenu($("new-thread-global"), newThreadMenuItems); });
+  $("project-list").addEventListener("contextmenu", function (ev) {
+    var head = ev.target.closest(".group-head");
+    if (!head) return;
+    var wrap = head.closest(".project-group");
+    if (!wrap) return;
+    ev.preventDefault();
+    var group = findGroup(wrap.getAttribute("data-gkey"));
+    if (group) openProjectMenuAt(ev.clientX, ev.clientY, group);
+  });
+
+  $("new-thread-global").addEventListener("click", openFolderPicker);
   $("new-thread-foot").addEventListener("click", function () { toggleMenu($("new-thread-foot"), newThreadMenuItems); });
   $("topbar-new").addEventListener("click", function () { toggleMenu($("topbar-new"), newThreadMenuItems); });
   $("open-settings").addEventListener("click", showSettings);
@@ -2200,7 +2570,11 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape") {
       if (popupEl) { closePopup(); return; }
-      if ($("modal-root").childNodes.length) { closeModal(); return; }
+      if ($("modal-root").childNodes.length) {
+        if (state.folderPicker) closeFolderPicker();
+        else closeModal();
+        return;
+      }
     }
   });
 
