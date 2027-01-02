@@ -1,5 +1,30 @@
 # Zed-zh 发布说明
 
+## v1.1.12
+
+「额度管理」改为按提供方配置，新增 CDP 服务器设置页、AI 解析与脚本固化、浏览器页面额度自动解析。
+
+### 新增 / 改进
+
+- **CDP 服务器设置**：设置 → AI 新增「CDP 服务器」入口（位于 MCP 服务器下方），可编辑 `agent.browser_cdp_url`（默认 `http://127.0.0.1:9222`），并提供「测试连接」按钮（读取 `/json/version` 显示浏览器版本）。
+- **额度查询只按提供方配置**：移除全局 `agent.usage_quota_url` / `agent.usage_quota_token`；在「设置 → AI → 额度管理」中为每个已配置的提供方单独设置查询地址（`agent.provider_quotas.<provider_id>`，接口 URL 或页面 URL 均可）与可选令牌。
+- **CDP 自动解析前端页面**：通过 CDP 查询时，先在页面上下文直接请求配置地址（接口 URL 走这里）；若地址是页面或返回 HTML，则从页面已加载的资源请求中筛选 JSON 接口并解析；仍无结果时解析渲染后的页面文本（如「5h 窗口可用 106,505 / 120,000」「周额度 1,200,000」「下次重置 …」等结构）。
+- **AI 解析与脚本固化**：「额度管理」页新增「AI 解析」开关（`agent.quota_ai_parse`，默认开启）与解析模型选择（`agent.quota_parser_model`，默认跟随默认模型）。首次通过 CDP 查询页面时，让模型生成纯函数解析脚本（输入页面文本与候选 JSON，输出额度窗口、余额与附加行），经静态安全检查与执行校验后固化保存到该提供方的 `provider_quotas.<id>.script`，后续查询直接复用脚本、不再调用模型；脚本失效时自动重新生成并覆盖，仍失败则回退内置解析。每个提供方卡片可「重新生成解析脚本」或「清除脚本」。
+
+### 下载
+
+- `zed-zh-linux-x86_64.tar.gz`：Linux x86_64 可执行文件（`zed-editor` 与 `zed` CLI）。
+- `zed-zh-windows-x86_64.zip`：Windows 绿色版（`zed.exe`、`cli.exe`、`conpty.dll`、`x64/OpenConsole.exe`），解压即用。
+
+## v1.1.11
+
+「额度管理」页面（设置 → AI → 额度管理）：自动扫描当前已配置的提供方，每个提供方可单独设置查询地址与可选令牌，并点击「查询额度」或「通过 CDP 查询」查看最近结果；页面顶部展示用量统计。点击左侧导航「额度管理」直接打开该页。额度解析新增对 `{"limits": {"requests_per_day": N}, "today": {"requests": n}}` 这类网关格式的原生支持。
+
+### 下载
+
+- `zed-zh-linux-x86_64.tar.gz`：Linux x86_64 可执行文件（`zed-editor` 与 `zed` CLI）。
+- `zed-zh-windows-x86_64.zip`：Windows 绿色版（`zed.exe`、`cli.exe`、`conpty.dll`、`x64/OpenConsole.exe`），解压即用。
+
 ## v1.1.10
 
 新增原生 CDP 浏览器工具、本地用量统计与「额度管理」页面。

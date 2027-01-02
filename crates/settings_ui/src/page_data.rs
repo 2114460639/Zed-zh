@@ -14,8 +14,9 @@ use crate::{
     ActionLink, DynamicItem, PROJECT, SettingField, SettingItem, SettingsFieldMetadata,
     SettingsPage, SettingsPageItem, SubPageLink, USER, active_language, all_language_names,
     pages::{
-        open_audio_test_window, render_edit_prediction_setup_page, render_external_agents_page,
-        render_llm_providers_page, render_mcp_servers_page, render_quota_management_page,
+        open_audio_test_window, render_cdp_server_page, render_edit_prediction_setup_page,
+        render_external_agents_page, render_llm_providers_page, render_mcp_servers_page,
+        render_quota_management_page,
         render_sandbox_settings_page, render_skills_setup_page, render_tool_permissions_setup_page,
     },
 };
@@ -9569,7 +9570,7 @@ fn collaboration_page() -> SettingsPage {
 }
 
 fn ai_page(cx: &App) -> SettingsPage {
-    fn general_section() -> [SettingsPageItem; 8] {
+    fn general_section() -> [SettingsPageItem; 9] {
         [
             SettingsPageItem::SectionHeader(t!("settings_ui.page_data.general_section").into()),
             SettingsPageItem::SettingItem(SettingItem {
@@ -9732,6 +9733,16 @@ fn ai_page(cx: &App) -> SettingsPage {
                 in_json: false,
                 files: USER,
                 render: render_mcp_servers_page,
+            }),
+            SettingsPageItem::SubPageLink(SubPageLink {
+                title: t!("settings_ui.page_data.cdp_server_title").into(),
+                r#type: Default::default(),
+                json_path: Some("agent.browser_cdp_url"),
+                description: Some(t!("settings_ui.page_data.cdp_server_description").into()),
+                search_aliases: &["cdp", "chrome devtools", "browser", "remote debugging"],
+                in_json: false,
+                files: USER,
+                render: render_cdp_server_page,
             }),
         ]
     }

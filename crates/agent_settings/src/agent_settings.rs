@@ -261,15 +261,16 @@ pub struct AgentSettings {
     pub sandbox_permissions: SandboxPermissions,
     pub terminal_output_limit_bytes: u64,
     pub browser_cdp_url: String,
-    pub usage_quota_url: String,
-    pub usage_quota_token: String,
     pub provider_quotas: IndexMap<String, ProviderQuotaSettings>,
+    pub quota_ai_parse: bool,
+    pub quota_parser_model: Option<LanguageModelSelection>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProviderQuotaSettings {
     pub url: String,
     pub token: String,
+    pub script: String,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -865,14 +866,6 @@ impl Settings for AgentSettings {
                 .browser_cdp_url
                 .filter(|url| !url.trim().is_empty())
                 .unwrap_or_else(|| DEFAULT_BROWSER_CDP_URL.to_string()),
-            usage_quota_url: agent
-                .usage_quota_url
-                .map(|url| url.trim().to_string())
-                .unwrap_or_default(),
-            usage_quota_token: agent
-                .usage_quota_token
-                .map(|token| token.trim().to_string())
-                .unwrap_or_default(),
             provider_quotas: agent
                 .provider_quotas
                 .map(|quotas| {
@@ -890,12 +883,15 @@ impl Settings for AgentSettings {
                                         .token
                                         .map(|token| token.trim().to_string())
                                         .unwrap_or_default(),
+                                    script: content.script.unwrap_or_default(),
                                 },
                             )
                         })
                         .collect()
                 })
                 .unwrap_or_default(),
+            quota_ai_parse: agent.quota_ai_parse.unwrap_or(true),
+            quota_parser_model: agent.quota_parser_model,
         }
     }
 }

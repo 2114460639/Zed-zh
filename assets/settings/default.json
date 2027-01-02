@@ -1477,21 +1477,18 @@
     //
     // Default: "http://127.0.0.1:9222"
     "browser_cdp_url": "http://127.0.0.1:9222",
-    // URL of a custom usage/quota endpoint queried by the "Check quota" buttons in
-    // the agent panel and the LLM providers settings page.
-    // Leave empty to disable quota querying. Responses are parsed generically:
-    // JSON objects with limit/used/remaining/reset_at windows, balance-style fields,
-    // x-ratelimit-* style headers, Retry-After on 429/503, or plain text.
-    "usage_quota_url": "",
-    // Optional bearer token sent as `Authorization: Bearer <token>` when querying
-    // `usage_quota_url` over HTTP or through the browser.
-    // Leave empty to query without a token (for example when the endpoint
-    // authenticates through the browser's logged-in cookies via CDP).
-    "usage_quota_token": "",
     // Per-provider usage/quota endpoints, keyed by provider id (for example
-    // "openai": { "url": "http://127.0.0.1:8790/quota", "token": "" }).
-    // Configured from Settings > AI > 额度管理.
+    // "openai": { "url": "https://example.com/quota", "token": "", "script": "" }).
+    // Configured from Settings > AI > 额度管理. `script` is the parsing script
+    // solidified by the AI parser after a successful first parse.
     "provider_quotas": {},
+    // Whether CDP quota queries may use a language model to understand pages that
+    // render quota data on the frontend and solidify the parse into a script.
+    //
+    // Default: true
+    "quota_ai_parse": true,
+    // Model used to generate the quota parsing script. Defaults to the default model.
+    "quota_parser_model": null,
     // How thinking blocks should be displayed by default in the agent panel.
     //
     // Default: auto

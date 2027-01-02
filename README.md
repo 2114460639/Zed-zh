@@ -32,7 +32,8 @@ Zed 的简体中文定制分支，面向**内网 / 离线环境**的 AI IDE。�
 - 后台子智能体：`spawn_agent` 默认 `background: true`，立即返回 `session_id`，父线程继续工作或结束回合；子智能体完成时向父线程发送 `[子智能体完成通知]` 并唤醒父线程汇总。需要同步等待时传 `background: false`。
 - 独立 git worktree 隔离：每个新子智能体在独立 worktree（分支 `zed-subagent-<slug>-<8hex>`，位于 `git.worktree_directory` 下）中工作；完成时自动提交并尝试合并回主工作区，冲突时中止合并并在通知中给出 worktree 路径、分支与冲突文件。`agent.subagent_worktree_isolation`（默认 `true`）可关闭。
 - 原生 `browser` 工具（CDP）：内置浏览器工具直接连接本机以 `--remote-debugging-port=9222` 启动的 Edge/Chrome（端点由 `agent.browser_cdp_url` 配置，默认 `http://127.0.0.1:9222`，Chromium 136+ 需使用独立的 `--user-data-dir`），支持列页面、开/关标签页、导航、页面快照、点击、输入、按键、执行 JS、截图与等待，无需额外安装 MCP 服务器。
-- 用量与额度：本地账本记录每次模型请求的输入/输出/缓存 tokens 与请求数，按「今日 / 近 7 天 / 本次会话」与模型汇总（存于 Zed 数据目录 `usage_ledger.json`，保留 60 天）。「设置 → AI → 额度管理」页面自动扫描当前已配置的提供方，每个提供方可单独设置额度查询地址（`agent.provider_quotas.<provider_id>`，未设置时回退到全局 `agent.usage_quota_url` / `agent.usage_quota_token`），并点击「查询额度」（HTTP 直连）或「通过 CDP 查询」（在已登录的浏览器标签页内发起请求，自动携带登录 Cookie）。响应按通用格式解析（JSON 窗口/余额字段、`limits`+`today` 网关格式、`x-ratelimit-*` 响应头、429/503 的 `Retry-After`，否则回退文本摘要），结果缓存 60 秒。
+- 用量与额度：本地账本记录每次模型请求的输入/输出/缓存 tokens 与请求数，按「今日 / 近 7 天 / 本次会话」与模型汇总（存于 Zed 数据目录 `usage_ledger.json`，保留 60 天）。「设置 → AI → 额度管理」页面自动扫描当前已配置的提供方，每个提供方单独设置额度查询地址与可选令牌（`agent.provider_quotas.<provider_id>`，接口 URL 或页面 URL 均可），点击「查询额度」（HTTP 直连）或「通过 CDP 查询」（在已登录的浏览器标签页内请求/解析，自动携带登录 Cookie）；CDP 查询会依次尝试页面 JSON 接口、渲染文本解析与 AI 解析，开启「AI 解析」（`agent.quota_ai_parse`，默认开）时首次查询由模型生成纯函数解析脚本并在校验后固化保存（`provider_quotas.<id>.script`），后续直接复用脚本。响应按通用格式解析（JSON 窗口/余额字段、`limits`+`today` 网关格式、`x-ratelimit-*` 响应头、429/503 的 `Retry-After`），结果缓存 60 秒。
+- CDP 服务器：设置 → AI →「CDP 服务器」可编辑 `agent.browser_cdp_url`（默认 `http://127.0.0.1:9222`）并测试连接，供内置 `browser` 工具与 CDP 额度查询共用。
 - 补全汉化：@ 菜单、输入框占位符、工具权限页、子智能体卡片等。
 
 ### 继承自汉化分支
@@ -86,9 +87,9 @@ API Key 建议通过环境变量注入。
 | `git.worktree_directory` | `"../worktrees"` | 子智能体 worktree 存放目录（相对仓库上级目录） |
 | `global_lsp_settings.allow_binary_download` | `true` | 是否允许自动下载语言服务器与 Node；`false` 禁止外网下载 |
 | `agent.browser_cdp_url` | `"http://127.0.0.1:9222"` | 原生 `browser` 工具连接的 CDP 端点 |
-| `agent.usage_quota_url` | `""` | 全局额度查询地址（提供方未单独设置时使用），留空禁用 |
-| `agent.usage_quota_token` | `""` | 查询额度时以 `Authorization: Bearer` 发送的可选全局令牌 |
-| `agent.provider_quotas` | `{}` | 按提供方 id 单独配置的额度查询地址与令牌（在「额度管理」页编辑） |
+| `agent.provider_quotas` | `{}` | 按提供方 id 配置的额度查询地址、令牌与固化解析脚本（在「额度管理」页编辑） |
+| `agent.quota_ai_parse` | `true` | CDP 查询是否允许用模型解析页面并固化解析脚本 |
+| `agent.quota_parser_model` | `null` | 生成额度解析脚本的模型，留空跟随默认模型 |
 
 ## 从源码构建
 
@@ -144,7 +145,7 @@ cd target/x86_64-pc-windows-msvc/release && zip -9 zed-zh-windows-x86_64.zip zed
 
 ## 汉化
 
-汉化通过 `crates/zed_i18n` 实现，覆盖 **70 个模块**，`en` 与 `zh-CN` 各 4162 键，`python3 scripts/i18n/check-missing-keys.py` 0 问题。默认 `zh-CN`，可在设置里切 English 或写 `"ui_language": "en"`。
+汉化通过 `crates/zed_i18n` 实现，覆盖 **70 个模块**，`en` 与 `zh-CN` 各 4184 键，`python3 scripts/i18n/check-missing-keys.py` 0 问题。默认 `zh-CN`，可在设置里切 English 或写 `"ui_language": "en"`。
 
 ```
 crates/zed_i18n/locales/

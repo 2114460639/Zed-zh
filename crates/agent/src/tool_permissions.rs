@@ -638,9 +638,9 @@ mod tests {
             thinking_display: Default::default(),
             terminal_output_limit_bytes: agent_settings::DEFAULT_TERMINAL_OUTPUT_LIMIT_BYTES,
             browser_cdp_url: agent_settings::DEFAULT_BROWSER_CDP_URL.to_string(),
-            usage_quota_url: String::new(),
-            usage_quota_token: String::new(),
             provider_quotas: Default::default(),
+            quota_ai_parse: true,
+            quota_parser_model: None,
         }
     }
 

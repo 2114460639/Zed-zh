@@ -1,32 +1,46 @@
-//! Generic usage/quota querying for the configured provider endpoint.
+//! Generic usage/quota querying for configured provider endpoints.
 //!
-//! Users can configure `agent.usage_quota_url` (and an optional
-//! `agent.usage_quota_token`) pointing at whatever usage or quota endpoint
-//! their provider exposes. Two query paths are supported:
+//! Each provider can configure its own `url` (an API endpoint or a web page) and
+//! optional `token` in Settings > AI > 额度管理 (`agent.provider_quotas`). Two
+//! query paths are supported:
 //!
 //! - **HTTP**: a direct `GET` from Zed, with `Authorization: Bearer <token>`
 //!   when a token is configured.
-//! - **CDP**: the request is executed inside a tab of the already-running
-//!   browser (see `agent.browser_cdp_url`), so endpoints that authenticate via
-//!   the browser's logged-in cookies work without copying any token.
+//! - **CDP**: executed inside a tab of the already-running browser (see
+//!   `agent.browser_cdp_url`), so endpoints and pages that authenticate via the
+//!   browser's logged-in session work without copying any token.
+//!
+//! CDP queries first try a direct `fetch` of the configured URL in the page
+//! context (for API endpoints). When the URL is a page (or returns HTML), the
+//! page is inspected: candidate JSON responses loaded by the page are fetched
+//! and parsed, and the rendered page text is parsed as a fallback. When AI
+//! parsing is enabled, a language model turns the page sample into a pure
+//! parsing script, which is validated, executed and returned so the UI can
+//! persist it as a reusable script for later queries.
 //!
 //! Responses are parsed generically: JSON objects/arrays with
-//! `limit`/`used`/`remaining`/`reset_at` windows, balance-style fields,
-//! rate-limit headers, `Retry-After` on 429/503, and finally a raw-text
-//! fallback. Results are cached for [`CACHE_TTL`] seconds.
+//! `limit`/`used`/`remaining`/`reset_at` windows, `limits` + `today` gateway
+//! shapes, balance-style fields, rate-limit headers, `Retry-After` on 429/503,
+//! DOM text patterns, and finally a raw-text fallback. Results are cached for
+//! [`CACHE_TTL`] seconds.
 
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context as _, Result, bail};
 use chrono::DateTime;
-use futures::AsyncReadExt as _;
-use gpui::BackgroundExecutor;
+use futures::{AsyncReadExt as _, StreamExt as _};
+use gpui::{AsyncApp, BackgroundExecutor};
 use http_client::{AsyncBody, HttpClient, Request};
+use language_model::{
+    LanguageModel, LanguageModelCompletionEvent, LanguageModelRegistry, LanguageModelRequest,
+    LanguageModelRequestMessage, Role,
+};
 use parking_lot::Mutex;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zed_i18n::t;
@@ -38,11 +52,17 @@ use crate::tools::browser_tool::{
 const CACHE_TTL: Duration = Duration::from_secs(60);
 const RAW_LIMIT: usize = 4000;
 const MAX_LINES: usize = 24;
+const SAMPLE_TEXT_LIMIT: usize = 20_000;
+const SAMPLE_JSON_BODY_LIMIT: usize = 100_000;
+const SAMPLE_JSON_COUNT_LIMIT: usize = 8;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct QuotaReport {
     pub ok: bool,
-    /// `"http"` or `"cdp"`.
+    /// Where the result came from: `"http"`, `"cdp"` (direct API fetch),
+    /// `"cdp-json"` (JSON response discovered on the page), `"cdp-page"`
+    /// (rendered page text), `"cdp-ai"` (freshly generated AI script) or
+    /// `"cdp-script"` (solidified AI script).
     pub source: String,
     pub lines: Vec<String>,
     /// Raw response body (truncated) for the details view.
@@ -72,6 +92,29 @@ impl QuotaReport {
             String::new()
         }
     }
+}
+
+/// Inputs for one quota query.
+#[derive(Clone, Debug, Default)]
+pub struct QuotaQueryConfig {
+    pub cdp_url: String,
+    /// API endpoint URL or page URL.
+    pub url: String,
+    /// Optional bearer token.
+    pub token: String,
+    /// Whether AI parsing (and script solidification) is allowed for CDP queries.
+    pub ai_parse: bool,
+    /// Previously solidified parsing script for this provider.
+    pub script: Option<String>,
+    /// Ignore the existing script and ask the model to generate a new one.
+    pub regenerate_script: bool,
+}
+
+/// Outcome of a quota query.
+pub struct QuotaQueryResult {
+    pub report: QuotaReport,
+    /// Set when the AI generated a new parsing script that should be persisted.
+    pub new_script: Option<String>,
 }
 
 struct CacheEntry {
@@ -119,51 +162,63 @@ fn cache_key(url: &str, source: &str) -> String {
     format!("{source}|{}", url.trim())
 }
 
-/// Queries the configured usage/quota endpoint and caches the result for
-/// [`CACHE_TTL`] seconds. Never fails: errors are returned inside the report.
-pub async fn query_quota(
-    http_client: std::sync::Arc<dyn HttpClient>,
-    executor: BackgroundExecutor,
-    cdp_url: &str,
-    url: &str,
-    token: &str,
-    via_cdp: bool,
-) -> QuotaReport {
-    let source = if via_cdp { "cdp" } else { "http" };
-    let url = url.trim();
-    if url.is_empty() {
-        return QuotaReport::error(source, t!("agent.quota.not_configured").to_string());
-    }
-    let key = cache_key(url, source);
-    if let Some(report) = cached_report(url, source) {
-        return report;
-    }
-
-    let result = if via_cdp {
-        query_via_cdp(http_client, cdp_url, url, token, executor).await
-    } else {
-        query_via_http(http_client, url, token).await
-    };
-
-    let report = match result {
-        Ok(report) => report,
-        Err(error) => QuotaReport::error(source, format!("{error:#}")),
-    };
+fn store_cached(url: &str, source: &str, report: &QuotaReport) {
     CACHE.lock().insert(
-        key,
+        cache_key(url, source),
         CacheEntry {
             at: Instant::now(),
             report: report.clone(),
         },
     );
-    report
+}
+
+/// Queries the configured usage/quota endpoint and caches the result for
+/// [`CACHE_TTL`] seconds. Never fails: errors are returned inside the report.
+pub async fn query_quota(
+    http_client: Arc<dyn HttpClient>,
+    executor: BackgroundExecutor,
+    config: QuotaQueryConfig,
+    via_cdp: bool,
+    model: Option<LanguageModel>,
+    cx: Option<&AsyncApp>,
+) -> QuotaQueryResult {
+    let source = if via_cdp { "cdp" } else { "http" };
+    let url = config.url.trim().to_string();
+    if url.is_empty() {
+        return QuotaQueryResult {
+            report: QuotaReport::error(source, t!("agent.quota.not_configured").to_string()),
+            new_script: None,
+        };
+    }
+
+    if !config.regenerate_script
+        && let Some(report) = cached_report(&url, source)
+    {
+        return QuotaQueryResult {
+            report,
+            new_script: None,
+        };
+    }
+
+    let result = if via_cdp {
+        query_via_cdp(http_client, &config, &url, model, cx, &executor).await
+    } else {
+        query_via_http(http_client, &url, &config.token).await
+    };
+
+    let (report, new_script) = match result {
+        Ok(outcome) => outcome,
+        Err(error) => (QuotaReport::error(source, format!("{error:#}")), None),
+    };
+    store_cached(&url, source, &report);
+    QuotaQueryResult { report, new_script }
 }
 
 async fn query_via_http(
-    http_client: std::sync::Arc<dyn HttpClient>,
+    http_client: Arc<dyn HttpClient>,
     url: &str,
     token: &str,
-) -> Result<QuotaReport> {
+) -> Result<(QuotaReport, Option<String>)> {
     let mut builder = Request::builder()
         .uri(url)
         .header("Accept", "application/json");
@@ -186,7 +241,7 @@ async fn query_via_http(
         .await
         .context("failed to read the usage quota response")?;
     let body = String::from_utf8_lossy(&body);
-    Ok(interpret_response("http", status, &headers, &body))
+    Ok((interpret_response("http", status, &headers, &body), None))
 }
 
 fn collect_headers(headers: &http_client::http::HeaderMap) -> BTreeMap<String, String> {
@@ -211,44 +266,235 @@ struct CdpFetchResponse {
     error: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+struct PageJsonSample {
+    url: String,
+    body: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+struct PageSample {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    resources: Vec<String>,
+    #[serde(default)]
+    json: Vec<PageJsonSample>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
 async fn query_via_cdp(
-    http_client: std::sync::Arc<dyn HttpClient>,
-    cdp_url: &str,
+    http_client: Arc<dyn HttpClient>,
+    config: &QuotaQueryConfig,
     url: &str,
-    token: &str,
-    executor: BackgroundExecutor,
-) -> Result<QuotaReport> {
-    let cdp_url = cdp_url.trim_end_matches('/').to_string();
+    model: Option<LanguageModel>,
+    cx: Option<&AsyncApp>,
+    executor: &BackgroundExecutor,
+) -> Result<(QuotaReport, Option<String>)> {
+    let cdp_url = config.cdp_url.trim_end_matches('/').to_string();
     let parsed = url::Url::parse(url).context("invalid usage quota URL")?;
     let origin = parsed.origin().ascii_serialization();
 
     let targets = list_targets(http_client.as_ref(), &cdp_url).await?;
-    let mut session = if let Some(target) = targets
+    let existing = targets
         .iter()
-        .find(|target| target.url.starts_with(&origin))
-        .and_then(|target| target.ws_url.clone())
-    {
-        CdpSession::connect(&target, executor.clone()).await?
+        .find(|target| target.url == url || target.url.starts_with(url))
+        .or_else(|| {
+            targets
+                .iter()
+                .find(|target| target.url.starts_with(&origin))
+        });
+    let mut session = if let Some(ws_url) = existing.and_then(|target| target.ws_url.clone()) {
+        CdpSession::connect(&ws_url, executor.clone()).await?
     } else {
         let browser_ws = browser_websocket_url(http_client.as_ref(), &cdp_url).await?;
         let mut browser = CdpSession::connect(&browser_ws, executor.clone()).await?;
         let result = browser
-            .call(
-                "Target.createTarget",
-                serde_json::json!({ "url": format!("{origin}/") }),
-            )
+            .call("Target.createTarget", serde_json::json!({ "url": url }))
             .await?;
         let target_id = result
             .get("targetId")
             .and_then(|id| id.as_str())
             .context("CDP Target.createTarget returned no targetId")?
             .to_string();
-        browser_for_target(http_client.as_ref(), &cdp_url, &target_id, &executor).await?
+        browser_for_target(http_client.as_ref(), &cdp_url, &target_id, executor).await?
     };
-    wait_for_ready(&mut session, Duration::from_secs(10), &executor)
+    wait_for_ready(&mut session, Duration::from_secs(10), executor)
         .await
         .ok();
 
+    // 1. Direct fetch of the configured URL in the page context (API endpoints).
+    if let Ok(direct) = fetch_in_page(&mut session, url, &config.token).await {
+        let body_trimmed = direct.body.trim();
+        if looks_like_json(body_trimmed) {
+            let report = interpret_response(
+                "cdp",
+                direct.status.unwrap_or(200),
+                &direct.headers,
+                &direct.body,
+            );
+            if !report.lines.is_empty() || report.error.is_some() {
+                return Ok((report, None));
+            }
+        }
+    }
+
+    // 2. Collect the page sample (rendered text + candidate JSON responses).
+    executor.timer(Duration::from_millis(600)).await;
+    let sample = collect_page_sample(&mut session).await?;
+    if let Some(error) = &sample.error {
+        bail!("could not read the browser page: {error}");
+    }
+
+    // 3. AI parsing (generate / reuse a solidified script).
+    let mut new_script: Option<String> = None;
+    let mut script_to_run = if config.regenerate_script {
+        None
+    } else {
+        config
+            .script
+            .clone()
+            .filter(|script| !script.trim().is_empty())
+    };
+    let can_use_ai = config.ai_parse && model.is_some() && cx.is_some();
+    if can_use_ai && script_to_run.is_none() {
+        match generate_script_with_model(model.as_ref().unwrap(), &sample, cx.unwrap()).await {
+            Ok(script) => {
+                script_to_run = Some(script.clone());
+                new_script = Some(script);
+            }
+            Err(error) => {
+                log::warn!("failed to generate quota parsing script: {error:#}");
+            }
+        }
+    }
+    if let Some(script) = script_to_run.clone() {
+        match run_script_in_page(&mut session, &script, &sample).await {
+            Ok(output) => {
+                if let Some(lines) = report_lines_from_script_output(&output) {
+                    let report = QuotaReport {
+                        ok: true,
+                        source: if new_script.is_some() {
+                            "cdp-ai".to_string()
+                        } else {
+                            "cdp-script".to_string()
+                        },
+                        lines,
+                        raw: String::new(),
+                        error: None,
+                        fetched_at_ms: now_millis(),
+                    };
+                    return Ok((report, new_script));
+                }
+            }
+            Err(error) => {
+                log::warn!("quota parsing script failed: {error:#}");
+            }
+        }
+        // The existing script failed; if we have not already regenerated it, try once.
+        if can_use_ai && new_script.is_none() {
+            if let Ok(script) =
+                generate_script_with_model(model.as_ref().unwrap(), &sample, cx.unwrap()).await
+            {
+                match run_script_in_page(&mut session, &script, &sample).await {
+                    Ok(output) => {
+                        if let Some(lines) = report_lines_from_script_output(&output) {
+                            let report = QuotaReport {
+                                ok: true,
+                                source: "cdp-ai".to_string(),
+                                lines,
+                                raw: String::new(),
+                                error: None,
+                                fetched_at_ms: now_millis(),
+                            };
+                            return Ok((report, Some(script)));
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!("regenerated quota parsing script failed: {error:#}");
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Built-in parsing of the collected sample.
+    let mut lines = Vec::new();
+    for candidate in &sample.json {
+        let parsed = interpret_response("cdp", 200, &BTreeMap::new(), &candidate.body);
+        if !parsed.lines.is_empty() {
+            lines = parsed.lines;
+            break;
+        }
+    }
+    if !lines.is_empty() {
+        return Ok((
+            QuotaReport {
+                ok: true,
+                source: "cdp-json".to_string(),
+                lines,
+                raw: truncate_chars(&sample.text, RAW_LIMIT),
+                error: None,
+                fetched_at_ms: now_millis(),
+            },
+            new_script,
+        ));
+    }
+
+    let mut dom_lines = parse_dom_text(&sample.text);
+    dom_lines.truncate(MAX_LINES);
+    if !dom_lines.is_empty() {
+        return Ok((
+            QuotaReport {
+                ok: true,
+                source: "cdp-page".to_string(),
+                lines: dom_lines,
+                raw: truncate_chars(&sample.text, RAW_LIMIT),
+                error: None,
+                fetched_at_ms: now_millis(),
+            },
+            new_script,
+        ));
+    }
+
+    let snippet = sample.text.trim();
+    let lines = if snippet.is_empty() {
+        Vec::new()
+    } else {
+        vec![truncate_chars(snippet, 300)]
+    };
+    Ok((
+        QuotaReport {
+            ok: !lines.is_empty(),
+            source: "cdp-page".to_string(),
+            lines,
+            raw: truncate_chars(&sample.text, RAW_LIMIT),
+            error: None,
+            fetched_at_ms: now_millis(),
+        },
+        new_script,
+    ))
+}
+
+fn looks_like_json(body: &str) -> bool {
+    let trimmed = body.trim_start();
+    trimmed.starts_with('{') || trimmed.starts_with('[')
+}
+
+fn truncate_chars(text: &str, limit: usize) -> String {
+    text.chars().take(limit).collect()
+}
+
+async fn fetch_in_page(
+    session: &mut CdpSession,
+    url: &str,
+    token: &str,
+) -> Result<CdpFetchResponse> {
     let url_json = serde_json::to_string(url)?;
     let token_json = serde_json::to_string(token.trim())?;
     let script = format!(
@@ -277,13 +523,418 @@ async fn query_via_cdp(
     if let Some(error) = response.error {
         bail!("in-browser fetch failed: {error}");
     }
-    let status = response.status.unwrap_or(0);
-    Ok(interpret_response(
-        "cdp",
-        status,
-        &response.headers,
-        &response.body,
-    ))
+    Ok(response)
+}
+
+const COLLECT_PAGE_SCRIPT: &str = r#"
+(async () => {
+  try {
+    const MAX_TEXT = 20000;
+    const MAX_RESOURCES = 40;
+    const MAX_JSON = 8;
+    const MAX_BODY = 100000;
+    const text = (document.body ? document.body.innerText : '').slice(0, MAX_TEXT);
+    const entries = performance.getEntriesByType('resource') || [];
+    const names = [];
+    const seen = new Set();
+    for (const entry of entries) {
+      const name = entry.name;
+      if (!name || seen.has(name)) continue;
+      if (!/^https?:/i.test(name)) continue;
+      if (/\.(png|jpe?g|gif|webp|svg|css|woff2?|ttf|ico|mp4|js|mjs|map)(\?|$)/i.test(name)) continue;
+      seen.add(name);
+      names.push(name);
+      if (names.length >= MAX_RESOURCES) break;
+    }
+    const keywords = /(quota|usage|pool|balance|limit|plan|token|billing|subscription|account|credit|grant|window|stat|remaining)/i;
+    const candidates = names.filter((name) => keywords.test(name)).concat(names.filter((name) => !keywords.test(name)));
+    const json = [];
+    for (const url of candidates) {
+      if (json.length >= MAX_JSON) break;
+      try {
+        const response = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json' } });
+        if (!response.ok) continue;
+        const contentType = response.headers.get('content-type') || '';
+        const body = await response.text();
+        if (body.length > MAX_BODY) continue;
+        const trimmed = body.trim();
+        if (!(contentType.includes('json') || trimmed.startsWith('{') || trimmed.startsWith('['))) continue;
+        try { JSON.parse(trimmed); } catch (e) { continue; }
+        json.push({ url: url, body: trimmed });
+      } catch (e) {}
+    }
+    return JSON.stringify({
+      title: document.title || '',
+      url: location.href,
+      text: text,
+      resources: names,
+      json: json,
+    });
+  } catch (error) {
+    return JSON.stringify({ error: String(error) });
+  }
+})()
+"#;
+
+async fn collect_page_sample(session: &mut CdpSession) -> Result<PageSample> {
+    let value = session.evaluate_value(COLLECT_PAGE_SCRIPT).await?;
+    let text = match value {
+        Value::String(text) => text,
+        other => other.to_string(),
+    };
+    let mut sample: PageSample =
+        serde_json::from_str(&text).context("unexpected response from page collection")?;
+    sample.text = truncate_chars(&sample.text, SAMPLE_TEXT_LIMIT);
+    sample.json.truncate(SAMPLE_JSON_COUNT_LIMIT);
+    for candidate in &mut sample.json {
+        candidate.body = truncate_chars(&candidate.body, SAMPLE_JSON_BODY_LIMIT);
+    }
+    Ok(sample)
+}
+
+const FORBIDDEN_SCRIPT_TOKENS: [&str; 22] = [
+    "fetch",
+    "xmlhttprequest",
+    "document",
+    "window",
+    "localstorage",
+    "sessionstorage",
+    "eval",
+    "function(",
+    "websocket",
+    "navigator",
+    "location",
+    "cookie",
+    "indexeddb",
+    "postmessage",
+    "globalthis",
+    "require",
+    "import",
+    "settimeout",
+    "setinterval",
+    "xmlhttprequest",
+    "worker",
+    "prototype",
+];
+
+/// Rejects scripts that try to access the page, network, or dynamic code
+/// evaluation. String literals are stripped first so pool labels like
+/// "5h window" do not trigger the check.
+pub fn validate_script(script: &str) -> Result<()> {
+    if script.trim().is_empty() {
+        bail!("parsing script is empty");
+    }
+    if script.len() > 20_000 {
+        bail!("parsing script is too long");
+    }
+    static STRING_LITERAL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"'([^'\\]|\\.)*'|"([^"\\]|\\.)*"|`([^`\\]|\\.)*`"#).unwrap());
+    let stripped = STRING_LITERAL.replace_all(script, "\"\"").to_lowercase();
+    for token in FORBIDDEN_SCRIPT_TOKENS {
+        if stripped.contains(token) {
+            bail!("parsing script uses a forbidden construct ({token})");
+        }
+    }
+    Ok(())
+}
+
+fn strip_code_fences(text: &str) -> String {
+    let trimmed = text.trim();
+    if let Some(start) = trimmed.find("```") {
+        let after = &trimmed[start + 3..];
+        let after = after
+            .strip_prefix("javascript")
+            .or_else(|| after.strip_prefix("js"))
+            .unwrap_or(after);
+        let after = after.trim_start_matches('\n');
+        if let Some(end) = after.rfind("```") {
+            return after[..end].trim().to_string();
+        }
+        return after.trim().to_string();
+    }
+    trimmed.to_string()
+}
+
+const SCRIPT_PROMPT_PREFIX: &str = r#"You are helping a desktop IDE extract usage/quota information from a web page captured from a logged-in browser tab.
+
+You receive a JSON sample with these fields:
+- url: the page URL
+- title: the page title
+- text: the visible page text (truncated)
+- json: an array of JSON responses (each {url, body}) that the page loaded
+
+Write a JavaScript parsing script that, given a variable `input` with the same fields (input.text, input.json, input.url, input.title), returns an object of this shape:
+{
+  "windows": [
+    { "name": "label shown on the page", "limit": 120000, "used": 13500, "remaining": 106500, "reset_at": "2027-01-02T22:34:00+08:00" }
+  ],
+  "balance": 1049817,
+  "lines": ["optional extra display lines"]
+}
+
+Rules:
+- Output ONLY JavaScript code. No markdown fences, no explanations.
+- The code runs inside a function body with `input` in scope; finish with `return {...}`.
+- Pure computation only: do not use fetch, XMLHttpRequest, document, window, localStorage, sessionStorage, eval, Function, import, require, WebSocket, navigator, location, cookie.
+- Prefer parsing input.json when it contains the quota data (use JSON.parse on candidate.body); otherwise parse input.text.
+- Numbers must be plain numbers (strip thousands separators). Use the labels/pool names shown on the page as `name`. Include reset times when present.
+- Return every quota window/pool you can find (for example short-term and weekly windows, per-pool balances).
+
+Page sample:
+"#;
+
+async fn generate_script_with_model(
+    model: &LanguageModel,
+    sample: &PageSample,
+    cx: &AsyncApp,
+) -> Result<String> {
+    let mut sample_for_model = sample.clone();
+    sample_for_model.text = truncate_chars(&sample.text, 8000);
+    let mut total_json_chars = 0usize;
+    for candidate in &mut sample_for_model.json {
+        let budget = 6000usize.saturating_sub(total_json_chars.min(6000));
+        candidate.body = truncate_chars(&candidate.body, budget.max(500));
+        total_json_chars += candidate.body.len();
+    }
+    let sample_json = serde_json::to_string_pretty(&sample_for_model)?;
+    let prompt = format!("{SCRIPT_PROMPT_PREFIX}{sample_json}\n");
+    let request = LanguageModelRequest {
+        thread_id: None,
+        intent: None,
+        temperature: Some(0.0),
+        max_output_tokens: Some(2048),
+        messages: vec![LanguageModelRequestMessage {
+            role: Role::User,
+            content: vec![prompt.into()],
+            cache: false,
+            reasoning_details: None,
+        }],
+        ..Default::default()
+    };
+    let text = complete_text(model.clone(), request, cx).await?;
+    let script = strip_code_fences(&text);
+    validate_script(&script)?;
+    Ok(script)
+}
+
+/// Runs a single one-shot completion and returns the concatenated text.
+async fn complete_text(
+    model: LanguageModel,
+    request: LanguageModelRequest,
+    cx: &AsyncApp,
+) -> Result<String> {
+    let provider = cx
+        .update(|cx| LanguageModelRegistry::read_global(cx).provider_for_model(&model))
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let mut events = provider
+        .stream_completion(&model, request, cx)
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let mut text = String::new();
+    while let Some(event) = events.next().await {
+        match event {
+            Ok(LanguageModelCompletionEvent::Text(chunk)) => text.push_str(&chunk),
+            Ok(_) => {}
+            Err(error) => return Err(anyhow::anyhow!("{error}")),
+        }
+    }
+    Ok(text)
+}
+
+async fn run_script_in_page(
+    session: &mut CdpSession,
+    script: &str,
+    sample: &PageSample,
+) -> Result<Value> {
+    validate_script(script)?;
+    let mut sample_for_script = sample.clone();
+    sample_for_script.text = truncate_chars(&sample.text, SAMPLE_TEXT_LIMIT);
+    let input_json = serde_json::to_string(&sample_for_script)?;
+    let script_json = serde_json::to_string(script)?;
+    let wrapper = format!(
+        "(() => {{
+            const input = {input_json};
+            const source = {script_json};
+            try {{
+                let result;
+                try {{
+                    result = new Function('input', source)(input);
+                }} catch (firstError) {{
+                    result = new Function('input', 'return (' + source + ')')(input);
+                }}
+                return JSON.stringify({{ ok: true, result: result }});
+            }} catch (error) {{
+                return JSON.stringify({{ ok: false, error: String(error && error.message || error) }});
+            }}
+        }})()"
+    );
+    let value = session.evaluate_value(&wrapper).await?;
+    let text = match value {
+        Value::String(text) => text,
+        other => other.to_string(),
+    };
+    let outcome: Value =
+        serde_json::from_str(&text).context("unexpected response from the parsing script")?;
+    if outcome.get("ok").and_then(|ok| ok.as_bool()) != Some(true) {
+        let message = outcome
+            .get("error")
+            .and_then(|error| error.as_str())
+            .unwrap_or("unknown error");
+        bail!("parsing script failed: {message}");
+    }
+    Ok(outcome.get("result").cloned().unwrap_or(Value::Null))
+}
+
+/// Converts the output of a parsing script into display lines. Returns `None`
+/// when the output does not contain any usable quota information.
+pub fn report_lines_from_script_output(output: &Value) -> Option<Vec<String>> {
+    let now = now_seconds();
+    let mut lines = Vec::new();
+    let mut push_unique = |line: String| {
+        if !line.trim().is_empty() && !lines.contains(&line) && lines.len() < MAX_LINES {
+            lines.push(line);
+        }
+    };
+
+    match output {
+        Value::Object(map) => {
+            if let Some(Value::Array(windows)) = map.get("windows") {
+                for window in windows {
+                    if let Value::Object(window_map) = window
+                        && let Some(line) = format_window(window_map, None, now)
+                    {
+                        push_unique(line);
+                    }
+                }
+            }
+            if let Some(balance) = map.get("balance").and_then(scalar_value) {
+                push_unique(t!("agent.quota.balance_line", value = balance).to_string());
+            }
+            if let Some(Value::Array(extra)) = map.get("lines") {
+                for line in extra {
+                    if let Some(line) = line.as_str() {
+                        push_unique(line.to_string());
+                    }
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                if let Value::Object(item_map) = item
+                    && let Some(line) = format_window(item_map, None, now)
+                {
+                    push_unique(line);
+                }
+            }
+        }
+        _ => {}
+    }
+
+    (!lines.is_empty()).then_some(lines)
+}
+
+/// Parses rendered page text for common quota layouts, such as
+/// `5h 窗口可用 106,505 / 120,000` or `周额度 1,200,000`.
+pub fn parse_dom_text(text: &str) -> Vec<String> {
+    static RATIO: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)([0-9][0-9,]*(?:\.[0-9]+)?)\s*/\s*([0-9][0-9,]*(?:\.[0-9]+)?)").unwrap()
+    });
+    static LABELED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(周额度|日额度|月额度|总余额|积分额度|活动固定积分|下次重置|最近一次到期|本周余额|可用模型|窗口重置|重置时间)\s*[:：]?\s*([^\n]{1,40})").unwrap()
+    });
+    static POOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([^\s\n]{2,24}积分池)").unwrap());
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut push_unique = |line: String| {
+        if !line.trim().is_empty() && !lines.contains(&line) && lines.len() < MAX_LINES {
+            lines.push(line);
+        }
+    };
+
+    let pools: Vec<(usize, String)> = POOL
+        .captures_iter(text)
+        .filter_map(|captures| {
+            let name = captures.get(1)?.as_str().trim().to_string();
+            let start = captures.get(1)?.start();
+            (!name.is_empty()).then_some((start, name))
+        })
+        .collect();
+
+    for captures in RATIO.captures_iter(text) {
+        let Some(remaining_match) = captures.get(1) else {
+            continue;
+        };
+        let Some(limit_match) = captures.get(2) else {
+            continue;
+        };
+        let Some(remaining) = parse_number(remaining_match.as_str()) else {
+            continue;
+        };
+        let Some(limit) = parse_number(limit_match.as_str()) else {
+            continue;
+        };
+        if limit < 100.0 || remaining > limit * 1.5 {
+            continue;
+        }
+        let match_start = captures.get(0).map(|m| m.start()).unwrap_or(0);
+        let context_start = text[..match_start]
+            .rfind('\n')
+            .map(|index| index + 1)
+            .unwrap_or(0);
+        let context = &text[context_start..match_start];
+        let window = if context.contains("5h")
+            || context.contains("5 h")
+            || context.contains("5小时")
+            || context.contains("5 小时")
+        {
+            "5h 窗口"
+        } else if context.contains('周') {
+            "周额度"
+        } else if context.contains('月') {
+            "月额度"
+        } else if context.contains('日') || context.contains("今天") || context.contains("今日")
+        {
+            "日额度"
+        } else {
+            "额度"
+        };
+        let pool = pools
+            .iter()
+            .rev()
+            .find(|(start, _)| *start <= match_start)
+            .map(|(_, name)| name.clone());
+        let name = match pool {
+            Some(pool) => format!("{pool} · {window}"),
+            None => window.to_string(),
+        };
+        let line = t!(
+            "agent.quota.window_line",
+            name = name,
+            remaining = format_number(remaining),
+            limit = format_number(limit)
+        )
+        .to_string();
+        push_unique(line);
+    }
+
+    for captures in LABELED.captures_iter(text) {
+        let label = captures.get(1).map(|m| m.as_str()).unwrap_or_default();
+        let value = captures
+            .get(2)
+            .map(|m| m.as_str().trim().trim_end_matches(['|', '·']).trim())
+            .unwrap_or_default();
+        if value.is_empty() {
+            continue;
+        }
+        let value: String = value.chars().take(40).collect();
+        push_unique(format!("{label}：{value}"));
+    }
+
+    lines
+}
+
+fn parse_number(text: &str) -> Option<f64> {
+    text.replace(',', "").trim().parse::<f64>().ok()
 }
 
 fn now_millis() -> i64 {
@@ -842,5 +1493,85 @@ mod tests {
         let report = interpret_response("cdp", 200, &BTreeMap::new(), "hello quota");
         assert!(report.ok);
         assert_eq!(report.lines, vec!["hello quota".to_string()]);
+    }
+
+    #[test]
+    fn parses_rendered_quota_page_text() {
+        let text = "积分额度\n通用积分池\n周期刷新·本周余额\n1,049,817\n5h 窗口可用 106,505 / 120,000 88.8%\n周额度 1,200,000\n下次重置 1月6日 09:34\n活动固定积分\n1,200,000\n最近一次到期 2027-01-30\nFlash-Lite专属积分池\n5h 窗口可用 120,000 / 120,000 100.0%";
+        let lines = parse_dom_text(text);
+        assert!(
+            lines.iter().any(|line| line.contains("106505")
+                && line.contains("120000")
+                && line.contains("5h")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("Flash-Lite") && line.contains("120000")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("周额度") && line.contains("1,200,000")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("下次重置")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn validates_scripts() {
+        assert!(
+            validate_script(
+                "const data = JSON.parse(input.json[0].body); return { lines: [String(data)] };"
+            )
+            .is_ok()
+        );
+        assert!(validate_script("const pool = '5h window'; return { lines: [pool] };").is_ok());
+        assert!(validate_script("return fetch('https://example.com');").is_err());
+        assert!(validate_script("return { lines: [document.title] };").is_err());
+    }
+
+    #[test]
+    fn converts_script_output_to_lines() {
+        let output = serde_json::json!({
+            "windows": [
+                { "name": "通用积分池 5h", "limit": 120000, "used": 13495, "remaining": 106505, "reset_at": 1800003600 }
+            ],
+            "balance": 1049817,
+            "lines": ["周额度：1,200,000"]
+        });
+        let lines = report_lines_from_script_output(&output).unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("106505") && line.contains("120000")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("1049817")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("周额度")),
+            "{lines:?}"
+        );
+        assert!(report_lines_from_script_output(&serde_json::json!({})).is_none());
+    }
+
+    #[test]
+    fn strips_code_fences() {
+        assert_eq!(
+            strip_code_fences("```js\nreturn {lines: []};\n```"),
+            "return {lines: []};"
+        );
+        assert_eq!(
+            strip_code_fences("return {lines: []};"),
+            "return {lines: []};"
+        );
     }
 }

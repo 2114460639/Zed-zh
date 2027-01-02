@@ -390,22 +390,17 @@ pub struct AgentSettingsContent {
     ///
     /// Default: "http://127.0.0.1:9222"
     pub browser_cdp_url: Option<String>,
-    /// URL of a custom usage/quota endpoint queried by the "Check quota" buttons in the
-    /// agent panel and the LLM providers settings page.
-    ///
-    /// Leave empty to disable quota querying. Responses are parsed generically:
-    /// JSON objects with `limit`/`used`/`remaining`/`reset_at` windows, balance-style
-    /// fields, `x-ratelimit-*` style headers, `Retry-After` on 429/503, or plain text.
-    pub usage_quota_url: Option<String>,
-    /// Optional bearer token sent as `Authorization: Bearer <token>` when querying
-    /// `usage_quota_url` over HTTP or through the browser.
-    ///
-    /// Leave empty to query without a token (for example when the endpoint
-    /// authenticates through the browser's logged-in cookies via CDP).
-    pub usage_quota_token: Option<String>,
-    /// Per-provider usage/quota endpoints, keyed by provider id. Each provider can
-    /// point at its own endpoint and optionally override the global token.
+    /// Per-provider usage/quota endpoints, keyed by provider id. Configured from
+    /// Settings > AI > 额度管理.
     pub provider_quotas: Option<IndexMap<Arc<str>, ProviderQuotaContent>>,
+    /// Whether CDP quota queries may use a language model to understand pages that
+    /// render quota data on the frontend, and solidify the successful parse into a
+    /// reusable parsing script.
+    ///
+    /// Default: true
+    pub quota_ai_parse: Option<bool>,
+    /// Model used to generate the quota parsing script. Defaults to the default model.
+    pub quota_parser_model: Option<LanguageModelSelection>,
     /// How thinking blocks should be displayed by default in the agent panel.
     ///
     /// Default: auto
@@ -646,10 +641,12 @@ impl AgentSettingsContent {
 #[with_fallible_options]
 #[derive(Debug, PartialEq, Clone, Default, Serialize, Deserialize, JsonSchema, MergeFrom)]
 pub struct ProviderQuotaContent {
-    /// URL of the usage/quota endpoint for this provider.
+    /// URL of the usage/quota endpoint or page for this provider.
     pub url: Option<String>,
     /// Optional bearer token for this provider's endpoint.
     pub token: Option<String>,
+    /// Parsing script solidified by the AI parser after a successful first parse.
+    pub script: Option<String>,
 }
 
 #[with_fallible_options]
