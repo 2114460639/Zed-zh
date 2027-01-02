@@ -1,5 +1,18 @@
 # Zed-zh 发布说明
 
+## v1.1.9
+
+修复 Windows 版智能体终端命令输出被截断、只剩最后一行的问题。
+
+### 修复
+
+- **Windows 终端随包附带 ConPTY 组件**：Windows 绿色版解压后包含 `conpty.dll` 与 `x64/OpenConsole.exe`（来自 Windows Terminal 的 ConPTY 实现），终端不再回退到系统自带的简化 ConPTY（日志 `Using Windows API for pseudoconsole`）。此前交叉编译跳过了 `crates/zed/build.rs` 的 ConPTY 安装，导致终端窗口变矮时输出被整屏重绘覆盖、滚动历史丢失，智能体通过终端工具只能拿到最后一行；现在与上游 Windows 版一致使用 `Using conpty.dll for pseudoconsole`。
+
+### 下载
+
+- `zed-zh-linux-x86_64.tar.gz`：Linux x86_64 可执行文件（`zed-editor` 与 `zed` CLI）。
+- `zed-zh-windows-x86_64.zip`：Windows 绿色版（`zed.exe`、`cli.exe`、`conpty.dll`、`x64/OpenConsole.exe`），解压即用。
+
 ## v1.1.8
 
 修复「Open in WSL」在 GitHub API 匿名限流时报 403 失败的问题。

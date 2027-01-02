@@ -131,10 +131,10 @@ sed -i 's/^class PeerContext;/struct PeerContext;/' ~/.cargo/git/checkouts/livek
 cd ~/zed
 GPUI_SHADERS_DIR=$HOME/gpui-shaders-d3d11 cargo --config .cargo/bundle-config.toml xwin \
   build --release --target x86_64-pc-windows-msvc -p zed -p cli
-cd target/x86_64-pc-windows-msvc/release && zip -9 zed-zh-windows-x86_64.zip zed.exe cli.exe
+cd target/x86_64-pc-windows-msvc/release && zip -9 zed-zh-windows-x86_64.zip zed.exe cli.exe conpty.dll x64/OpenConsole.exe
 ```
 
-`GPUI_SHADERS_DIR` 的摘要需与 `gpui_renderer_d3d11` 的 `src/shaders.hlsl` 一致；不一致时构建脚本会报出期望摘要，到 [zed-industries/gpui releases](https://github.com/zed-industries/gpui/releases) 找 `shaders-d3d11-<摘要前 12 位>`。交叉编译不下载 ConPTY（`conpty.dll` / `OpenConsole.exe`），Windows 11 自带，Windows 10 需放到 `zed.exe` 同目录。
+`GPUI_SHADERS_DIR` 的摘要需与 `gpui_renderer_d3d11` 的 `src/shaders.hlsl` 一致；不一致时构建脚本会报出期望摘要，到 [zed-industries/gpui releases](https://github.com/zed-industries/gpui/releases) 找 `shaders-d3d11-<摘要前 12 位>`。交叉编译不会自动安装 ConPTY（`crates/zed/build.rs` 的 `install_conpty` 只在 Windows 本机构建时执行），发布包由 CI 从 [microsoft/terminal](https://github.com/microsoft/terminal/releases) 下载 `Microsoft.Windows.Console.ConPTY` 包并把 `conpty.dll` 与 `x64/OpenConsole.exe` 放进 `zed.exe` 同目录；缺少它们时 Zed 会回退到系统自带 ConPTY（日志 `Using Windows API for pseudoconsole`），终端输出会被整屏重绘覆盖、拿不到完整滚动历史。
 
 ## 汉化
 
