@@ -23,7 +23,7 @@ use fs::Fs;
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
     App, AppContext as _, AsyncWindowContext, Context, Entity, Global, ReadGlobal as _, Subscription,
-    Task, TaskExt as _, WeakEntity, Window,
+    Task, WeakEntity, Window,
 };
 use language_model::{LanguageModel, LanguageModelRegistry, SelectedModel};
 use parking_lot::RwLock;
@@ -34,6 +34,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 use workspace::{MultiWorkspace, OpenMode, PathList};
 
+use crate::agent_panel::CreateThreadOptions;
 use crate::conversation_view::RootThreadUpdated;
 use crate::thread_metadata_store::{
     ThreadId, ThreadMetadata, ThreadMetadataStore, ThreadMetadataStoreEvent, ThreadTitleChanged,
@@ -721,38 +722,46 @@ impl WebUiServer {
             return;
         };
 
-        let Some(paths) = paths.filter(|paths| !paths.is_empty()) else {
-            // Start a new thread in the currently active project.
-            let result = with_agent_panel_mut(cx, |panel, window, cx| {
-                if !panel.read(cx).has_open_project(cx) {
-                    return None;
+        let paths = paths.filter(|paths| !paths.is_empty());
+        if let Some(paths) = &paths {
+            for path in paths {
+                let path = Path::new(path);
+                if !path.is_absolute() {
+                    self.broadcast(json!({
+                        "type": "error",
+                        "message": "项目路径必须是绝对路径",
+                    }));
+                    return;
                 }
-                panel.update(cx, |panel, cx| {
-                    panel.activate_new_thread(false, AgentThreadSource::AgentPanel, window, cx);
-                });
-                panel
-                    .read(cx)
-                    .active_conversation_view()
-                    .cloned()
-                    .map(|cv| (cv.read(cx).thread_id, cv))
-            });
-            match result {
-                Some(Some((thread_id, cv))) => self.on_new_thread_ready(thread_id, cv, cx),
-                Some(None) => self.broadcast(
-                    json!({"type": "error", "message": "请先在桌面端打开一个项目，再新建对话"}),
-                ),
-                None => self.broadcast(
-                    json!({"type": "error", "message": "没有可用的 Zed 窗口，请先在桌面端打开 Zed"}),
-                ),
+                if !path.exists()
+                    && let Err(error) = std::fs::create_dir_all(path)
+                {
+                    self.broadcast(json!({
+                        "type": "error",
+                        "message": format!("无法创建项目目录 {}：{error}", path.display()),
+                    }));
+                    return;
+                }
             }
-            return;
-        };
+        }
 
-        // Start a new thread in the project that owns these folder paths.
-        let path_list = PathList::new(&paths);
         let server = cx.entity().downgrade();
         let started = handle.update(cx, |multi_workspace, window, cx| {
-            // If the project is already open, just activate its workspace.
+            let Some(paths) = paths.clone() else {
+                // Start a persistent thread in the currently active project.
+                let workspace = multi_workspace.workspace().clone();
+                let root_paths = workspace.read(cx).root_paths(cx);
+                if root_paths.is_empty() {
+                    return Err("请先在桌面端打开一个项目，再新建对话".to_string());
+                }
+                cx.spawn_in(window, async move |_multi_workspace, cx| {
+                    run_new_thread(workspace, server, cx).await;
+                })
+                .detach();
+                return Ok(());
+            };
+
+            let path_list = PathList::new(&paths);
             let existing = multi_workspace
                 .workspaces()
                 .find(|workspace| {
@@ -764,13 +773,12 @@ impl WebUiServer {
             if let Some(workspace) = existing {
                 multi_workspace.activate(workspace.clone(), None, window, cx);
                 cx.spawn_in(window, async move |_multi_workspace, cx| {
-                    ensure_panel_for_workspace(&workspace, cx).await?;
-                    start_thread_in_workspace_async(workspace, server, cx)?;
-                    anyhow::Ok(())
+                    run_new_thread(workspace, server, cx).await;
                 })
-                .detach_and_log_err(cx);
-                return true;
+                .detach();
+                return Ok(());
             }
+
             let open_task = multi_workspace.find_or_create_local_workspace(
                 path_list,
                 None,
@@ -781,22 +789,32 @@ impl WebUiServer {
                 cx,
             );
             cx.spawn_in(window, async move |multi_workspace, cx| {
-                let workspace = open_task.await?;
-                ensure_panel_for_workspace(&workspace, cx).await?;
-                let workspace_for_activate = workspace.clone();
-                multi_workspace.update_in(cx, |multi_workspace, window, cx| {
-                    multi_workspace.activate(workspace_for_activate, None, window, cx);
-                })?;
-                start_thread_in_workspace_async(workspace, server, cx)?;
-                anyhow::Ok(())
+                let result: Result<()> = async {
+                    let workspace = open_task.await?;
+                    let workspace_for_activate = workspace.clone();
+                    multi_workspace.update_in(cx, |multi_workspace, window, cx| {
+                        multi_workspace.activate(workspace_for_activate, None, window, cx);
+                    })?;
+                    ensure_panel_for_workspace(&workspace, cx).await?;
+                    start_persistent_thread_in_workspace(workspace, server.clone(), cx)?;
+                    Ok(())
+                }
+                .await;
+                if let Err(error) = result {
+                    report_async_error(server, error, cx);
+                }
             })
-            .detach_and_log_err(cx);
-            true
+            .detach();
+            Ok(())
         });
-        if !started.is_ok_and(|started| started) {
-            self.broadcast(
+        match started {
+            Ok(Ok(())) => {}
+            Ok(Err(message)) => {
+                self.broadcast(json!({"type": "error", "message": message}));
+            }
+            Err(_) => self.broadcast(
                 json!({"type": "error", "message": "没有可用的 Zed 窗口，请先在桌面端打开 Zed"}),
-            );
+            ),
         }
     }
 
@@ -836,43 +854,115 @@ impl WebUiServer {
         } else {
             PathList::new(metadata.main_worktree_paths().paths())
         };
-        self.activate_workspace_for_paths(&group_paths, cx);
         let agent: Agent = metadata.agent_id.clone().into();
         let work_dirs = Some(metadata.folder_paths().clone());
-        let loaded = with_agent_panel_mut(cx, |panel, window, cx| {
-            if !panel.read(cx).has_open_project(cx) {
-                return None;
-            }
-            panel.update(cx, |panel, cx| {
-                panel.load_agent_thread(
-                    agent,
-                    thread_id,
-                    work_dirs,
-                    None,
-                    false,
-                    AgentThreadSource::AgentPanel,
-                    window,
-                    cx,
-                );
-            });
-            panel
-                .read(cx)
-                .conversation_view_for_id(&thread_id, cx)
-                .cloned()
-        });
-        match loaded {
-            Some(Some(cv)) => {
+        let Some(workspace) = self.activate_workspace_for_paths(&group_paths, cx) else {
+            // The thread's project is not loaded in any window yet. Opening the
+            // thread into whichever project happens to be active would rebind
+            // its metadata to that project, so open the owning project first
+            // and load the thread there once it is ready.
+            self.open_workspace_for_thread(
+                group_paths,
+                thread_id,
+                agent,
+                work_dirs,
+                cx,
+            );
+            return Ok(None);
+        };
+        match self.load_thread_in_workspace(workspace, agent, thread_id, work_dirs, cx) {
+            Some(cv) => {
                 self.watch_conversation(thread_id, cv.clone(), cx);
                 Ok(Some(cv))
             }
-            Some(None) => bail!("请先在桌面端打开一个项目"),
-            None => bail!("没有可用的 Zed 窗口，请先在桌面端打开 Zed"),
+            None => bail!("请先在桌面端打开一个项目"),
         }
     }
 
-    /// Activates the workspace that owns `paths`, when it is already open in
-    /// some window, so the thread loads into the matching project.
-    fn activate_workspace_for_paths(&self, paths: &PathList, cx: &mut Context<Self>) {
+    /// Activates the workspace that owns `paths`, when it is already loaded in
+    /// some window, and returns it.
+    fn activate_workspace_for_paths(
+        &self,
+        paths: &PathList,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<workspace::Workspace>> {
+        let handle = cx
+            .windows()
+            .into_iter()
+            .find_map(|handle| handle.downcast::<MultiWorkspace>())?;
+        handle
+            .update(cx, |multi_workspace, window, cx| {
+                let existing = multi_workspace
+                    .workspaces()
+                    .find(|workspace| {
+                        let workspace = workspace.read(cx);
+                        workspace.project().read(cx).is_local()
+                            && &PathList::new(&workspace.root_paths(cx)) == paths
+                    })
+                    .cloned();
+                if let Some(workspace) = existing.clone() {
+                    multi_workspace.activate(workspace, None, window, cx);
+                }
+                existing
+            })
+            .ok()
+            .flatten()
+    }
+
+    /// Loads `thread_id` into `workspace`'s agent panel, activating the
+    /// workspace so the desktop view follows the web UI.
+    fn load_thread_in_workspace(
+        &self,
+        workspace: Entity<workspace::Workspace>,
+        agent: Agent,
+        thread_id: ThreadId,
+        work_dirs: Option<PathList>,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<ConversationView>> {
+        let handle = cx
+            .windows()
+            .into_iter()
+            .find_map(|handle| handle.downcast::<MultiWorkspace>())?;
+        handle
+            .update(cx, |multi_workspace, window, cx| {
+                multi_workspace.activate(workspace.clone(), None, window, cx);
+                let panel = workspace.read(cx).panel::<AgentPanel>(cx).or_else(|| {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.open_panel::<AgentPanel>(window, cx);
+                    });
+                    workspace.read(cx).panel::<AgentPanel>(cx)
+                })?;
+                panel.update(cx, |panel, cx| {
+                    panel.load_persistent_agent_thread(
+                        agent,
+                        thread_id,
+                        work_dirs,
+                        None,
+                        false,
+                        AgentThreadSource::AgentPanel,
+                        window,
+                        cx,
+                    );
+                });
+                panel
+                    .read(cx)
+                    .conversation_view_for_id(&thread_id, cx)
+                    .cloned()
+            })
+            .ok()
+            .flatten()
+    }
+
+    /// Opens the project owning a thread in the background, then loads the
+    /// thread into it and reports the ready snapshot to the web UI.
+    fn open_workspace_for_thread(
+        &mut self,
+        paths: PathList,
+        thread_id: ThreadId,
+        agent: Agent,
+        work_dirs: Option<PathList>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(handle) = cx
             .windows()
             .into_iter()
@@ -880,18 +970,71 @@ impl WebUiServer {
         else {
             return;
         };
+        let server = cx.entity().downgrade();
         let _ = handle.update(cx, |multi_workspace, window, cx| {
-            let existing = multi_workspace
-                .workspaces()
-                .find(|workspace| {
-                    let workspace = workspace.read(cx);
-                    workspace.project().read(cx).is_local()
-                        && &PathList::new(&workspace.root_paths(cx)) == paths
-                })
-                .cloned();
-            if let Some(workspace) = existing {
-                multi_workspace.activate(workspace, None, window, cx);
-            }
+            let open_task = multi_workspace.find_or_create_local_workspace(
+                paths,
+                None,
+                None,
+                OpenMode::Activate,
+                None,
+                window,
+                cx,
+            );
+            cx.spawn_in(window, async move |multi_workspace, cx| {
+                let result: Result<()> = async {
+                    let workspace = open_task.await?;
+                    let workspace_for_activate = workspace.clone();
+                    multi_workspace.update_in(cx, |multi_workspace, window, cx| {
+                        multi_workspace.activate(workspace_for_activate, None, window, cx);
+                    })?;
+                    ensure_panel_for_workspace(&workspace, cx).await?;
+                    let cv = workspace.update_in(cx, |workspace, window, cx| {
+                        let panel = workspace.panel::<AgentPanel>(cx)?;
+                        panel.update(cx, |panel, cx| {
+                            // Loading a panel for a newly opened project starts
+                            // an empty new-draft slot; drop it when we are about
+                            // to load a specific thread so the sidebar does not
+                            // show an extra empty conversation.
+                            if let Some(draft_id) = panel.empty_ephemeral_draft_thread_id(cx)
+                                && draft_id != thread_id
+                            {
+                                panel.remove_thread_without_activating_draft(
+                                    draft_id, window, cx,
+                                );
+                            }
+                            panel.load_persistent_agent_thread(
+                                agent,
+                                thread_id,
+                                work_dirs,
+                                None,
+                                false,
+                                AgentThreadSource::AgentPanel,
+                                window,
+                                cx,
+                            );
+                        });
+                        panel
+                            .read(cx)
+                            .conversation_view_for_id(&thread_id, cx)
+                            .cloned()
+                    })?
+                    .context("无法在该项目中加载对话")?;
+                    server.update(cx, |server, cx| {
+                        server.watch_conversation(thread_id, cv, cx);
+                        let snapshot = server.thread_snapshot(thread_id, cx);
+                        server.broadcast(json!({"type": "thread", "thread": snapshot}));
+                        server.mark_thread_dirty(thread_id, cx);
+                        cx.notify();
+                    })?;
+                    Ok(())
+                }
+                .await;
+                if let Err(error) = result {
+                    report_async_error(server, error, cx);
+                }
+            })
+            .detach();
         });
     }
 
@@ -1194,10 +1337,7 @@ impl WebUiServer {
                 }
             }
             if let Some(value) = patch.get("web_ui_password").and_then(Value::as_str) {
-                let value = value.trim();
-                if !value.is_empty() {
-                    agent.web_ui_password = Some(value.to_string());
-                }
+                agent.web_ui_password = Some(value.trim().to_string());
             }
             if let Some(value) = patch.get("default_profile").and_then(Value::as_str) {
                 agent.default_profile = Some(value.to_string().into());
@@ -1277,8 +1417,27 @@ fn model_json(model: &LanguageModel) -> Value {
     })
 }
 
-/// Starts a new draft conversation in `workspace` and reports it to the web UI.
-fn start_thread_in_workspace_async(
+/// Ensures the workspace panel exists and starts a persistent conversation in it.
+async fn run_new_thread(
+    workspace: Entity<workspace::Workspace>,
+    server: WeakEntity<WebUiServer>,
+    cx: &mut AsyncWindowContext,
+) {
+    let result: Result<()> = async {
+        ensure_panel_for_workspace(&workspace, cx).await?;
+        start_persistent_thread_in_workspace(workspace, server.clone(), cx)?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = result {
+        report_async_error(server, error, cx);
+    }
+}
+
+/// Creates a persistent thread bound to `workspace`'s project and reports it
+/// to the web UI. Empty drafts created here stay in the sidebar instead of
+/// being discarded as ephemeral new-draft slots.
+fn start_persistent_thread_in_workspace(
     workspace: Entity<workspace::Workspace>,
     server: WeakEntity<WebUiServer>,
     cx: &mut AsyncWindowContext,
@@ -1287,16 +1446,66 @@ fn start_thread_in_workspace_async(
     else {
         bail!("该项目尚未加载 AI 面板");
     };
-    workspace.update_in(cx, |_workspace, window, cx| {
-        panel.update(cx, |panel, cx| {
-            panel.activate_new_thread(false, AgentThreadSource::Sidebar, window, cx);
-        });
-    })?;
-    let Some((thread_id, cv)) = panel.read_with(cx, |panel, cx| {
-        panel
-            .active_conversation_view()
-            .cloned()
-            .map(|cv| (cv.read(cx).thread_id, cv))
+    let work_dirs = workspace.read_with(cx, |workspace, cx| {
+        PathList::new(&workspace.root_paths(cx))
+    });
+    if work_dirs.is_empty() {
+        bail!("该项目没有可用的文件夹");
+    }
+    // Opening a fresh workspace loads its agent panel with an untouched
+    // ephemeral new-draft thread. Promote that draft instead of creating a
+    // second empty thread next to it.
+    let existing_draft = panel.read_with(cx, |panel, cx| {
+        panel.empty_ephemeral_draft_thread_id(cx)
+    });
+    let thread_id = if let Some(draft_id) = existing_draft {
+        workspace.update_in(cx, |_workspace, window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.load_persistent_agent_thread(
+                    Agent::NativeAgent,
+                    draft_id,
+                    Some(work_dirs.clone()),
+                    None,
+                    false,
+                    AgentThreadSource::AgentPanel,
+                    window,
+                    cx,
+                );
+            });
+        })?;
+        draft_id
+    } else {
+        workspace.update_in(cx, |_workspace, window, cx| {
+            panel.update(cx, |panel, cx| {
+                let thread_id = panel.create_thread_with_options(
+                    CreateThreadOptions {
+                        title: None,
+                        initial_content: None,
+                        agent: Some(Agent::NativeAgent),
+                        model: None,
+                        work_dirs: Some(work_dirs.clone()),
+                    },
+                    AgentThreadSource::AgentPanel,
+                    window,
+                    cx,
+                );
+                panel.load_persistent_agent_thread(
+                    Agent::NativeAgent,
+                    thread_id,
+                    Some(work_dirs.clone()),
+                    None,
+                    false,
+                    AgentThreadSource::AgentPanel,
+                    window,
+                    cx,
+                );
+                thread_id
+            })
+        })?
+    };
+    ensure_thread_metadata(thread_id, &workspace, cx);
+    let Some(cv) = panel.read_with(cx, |panel, cx| {
+        panel.conversation_view_for_id(&thread_id, cx).cloned()
     }) else {
         bail!("无法在该项目新建对话");
     };
@@ -1304,6 +1513,62 @@ fn start_thread_in_workspace_async(
         server.on_new_thread_ready(thread_id, cv, cx);
     })?;
     Ok(())
+}
+
+/// Persists a metadata row for a freshly created thread right away so the
+/// thread list includes it before the agent connection emits its first event.
+fn ensure_thread_metadata(
+    thread_id: ThreadId,
+    workspace: &Entity<workspace::Workspace>,
+    cx: &mut AsyncWindowContext,
+) {
+    let (worktree_paths, remote_connection) = workspace.read_with(cx, |workspace, cx| {
+        let project = workspace.project().read(cx);
+        (
+            project.worktree_paths(cx),
+            project.remote_connection_options(cx).cloned(),
+        )
+    });
+    let _ = cx.update(|_window, cx| {
+        let Some(store) = ThreadMetadataStore::try_global(cx) else {
+            return;
+        };
+        if store.read(cx).entry(thread_id).is_some() {
+            return;
+        }
+        let now = chrono::Utc::now();
+        store.update(cx, |store, cx| {
+            store.save(
+                ThreadMetadata {
+                    thread_id,
+                    session_id: None,
+                    agent_id: agent::ZED_AGENT_ID.clone(),
+                    title: None,
+                    title_override: None,
+                    updated_at: now,
+                    created_at: Some(now),
+                    interacted_at: Some(now),
+                    worktree_paths,
+                    remote_connection,
+                    archived: false,
+                },
+                cx,
+            );
+        });
+    });
+}
+
+fn report_async_error(
+    server: WeakEntity<WebUiServer>,
+    error: anyhow::Error,
+    cx: &mut AsyncWindowContext,
+) {
+    log::error!("Web UI operation failed: {error:#}");
+    let message = format!("{error:#}");
+    let _ = server.update(cx, |server, cx| {
+        server.broadcast(json!({"type": "error", "message": message}));
+        cx.notify();
+    });
 }
 
 /// Loads the agent panel into a freshly opened workspace when it is missing.
@@ -1506,6 +1771,14 @@ async fn handle_websocket(stream: TcpStream, state: Arc<SharedState>) -> Result<
         .await
         .context("websocket handshake failed")?;
 
+    let password_required = !state.password.read().is_empty();
+    ws.send(WsMessage::Text(
+        json!({"type": "hello", "password_required": password_required})
+            .to_string()
+            .into(),
+    ))
+    .await?;
+
     let auth_deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
         let message = match tokio::time::timeout_at(auth_deadline, ws.next()).await {
@@ -1525,7 +1798,11 @@ async fn handle_websocket(stream: TcpStream, state: Arc<SharedState>) -> Result<
             .get("password")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if password == state.password.read().as_str() {
+        let accepted = {
+            let configured = state.password.read();
+            configured.is_empty() || password == configured.as_str()
+        };
+        if accepted {
             ws.send(WsMessage::Text(
                 json!({"type": "auth_ok"}).to_string().into(),
             ))

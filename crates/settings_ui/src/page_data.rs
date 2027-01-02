@@ -10379,9 +10379,93 @@ fn network_page() -> SettingsPage {
         ]
     }
 
+    fn web_ui_section() -> [SettingsPageItem; 5] {
+        [
+            SettingsPageItem::SectionHeader(t!("settings_ui.page_data.web_ui_section").into()),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: t!("settings_ui.page_data.web_ui_enabled_title").into(),
+                description: t!("settings_ui.page_data.web_ui_enabled_description").into(),
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("agent.web_ui_enabled"),
+                    pick: |settings_content| {
+                        settings_content.agent.as_ref()?.web_ui_enabled.as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .agent
+                            .get_or_insert_default()
+                            .web_ui_enabled = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: t!("settings_ui.page_data.web_ui_port_title").into(),
+                description: t!("settings_ui.page_data.web_ui_port_description").into(),
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("agent.web_ui_port"),
+                    pick: |settings_content| settings_content.agent.as_ref()?.web_ui_port.as_ref(),
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .agent
+                            .get_or_insert_default()
+                            .web_ui_port = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: t!("settings_ui.page_data.web_ui_bind_title").into(),
+                description: t!("settings_ui.page_data.web_ui_bind_description").into(),
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("agent.web_ui_bind"),
+                    pick: |settings_content| settings_content.agent.as_ref()?.web_ui_bind.as_ref(),
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .agent
+                            .get_or_insert_default()
+                            .web_ui_bind = value;
+                    },
+                }),
+                metadata: Some(Box::new(SettingsFieldMetadata {
+                    placeholder: Some("0.0.0.0"),
+                    ..Default::default()
+                })),
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: t!("settings_ui.page_data.web_ui_password_title").into(),
+                description: t!("settings_ui.page_data.web_ui_password_description").into(),
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("agent.web_ui_password"),
+                    pick: |settings_content| {
+                        settings_content.agent.as_ref()?.web_ui_password.as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .agent
+                            .get_or_insert_default()
+                            .web_ui_password = value;
+                    },
+                }),
+                metadata: Some(Box::new(SettingsFieldMetadata {
+                    treat_missing_text_as_empty: true,
+                    ..Default::default()
+                })),
+                files: USER,
+            }),
+        ]
+    }
+
     SettingsPage {
         title: t!("settings_ui.page_data.network_page_title").into(),
-        items: concat_sections![network_section()],
+        items: concat_sections![network_section(), web_ui_section()],
     }
 }
 

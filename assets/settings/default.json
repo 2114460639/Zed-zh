@@ -1493,10 +1493,10 @@
     // Model used to generate the quota parsing script. Defaults to the default model.
     "quota_parser_model": null,
     // Built-in Web UI server: control conversations from a phone or another computer.
-    // Open http://<this machine's LAN IP>:8642 in a browser and enter the password below.
+    // Enable it in Settings -> Network, then open http://<this machine's LAN IP>:8642 in a browser.
     //
-    // Default: true
-    "web_ui_enabled": true,
+    // Default: false
+    "web_ui_enabled": false,
     // Port the Web UI server listens on.
     //
     // Default: 8642
@@ -1506,9 +1506,7 @@
     // Default: "0.0.0.0"
     "web_ui_bind": "0.0.0.0",
     // Password required to sign in to the Web UI.
-    //
-    // Default: "zed-webui"
-    "web_ui_password": "zed-webui",
+    "web_ui_password": "",
     // How thinking blocks should be displayed by default in the agent panel.
     //
     // Default: auto

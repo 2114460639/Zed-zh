@@ -3455,6 +3455,16 @@ impl AgentPanel {
             .then_some(draft.thread_id)
     }
 
+    /// Returns the thread id of the panel's ephemeral new-draft slot when it
+    /// is still untouched (no typed prompt, selections, or messages), so
+    /// callers can turn it into a regular persisted conversation instead of
+    /// creating a duplicate empty thread next to it.
+    pub(crate) fn empty_ephemeral_draft_thread_id(&self, cx: &App) -> Option<ThreadId> {
+        let draft = self.draft_thread.as_ref()?;
+        let thread_id = self.ephemeral_draft_thread_id(cx)?;
+        (!self.draft_has_content(draft, cx)).then_some(thread_id)
+    }
+
     pub fn active_terminal_id(&self) -> Option<TerminalId> {
         match &self.base_view {
             BaseView::Terminal { terminal_id } => Some(*terminal_id),
@@ -4639,6 +4649,42 @@ impl AgentPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.load_agent_thread_inner(
+            agent, thread_id, work_dirs, title, focus, source, false, window, cx,
+        );
+    }
+
+    /// Like [`Self::load_agent_thread`], but keeps empty drafts as regular
+    /// threads instead of moving them into the ephemeral new-draft slot, so
+    /// conversations created from the Web UI stay in the sidebar.
+    pub(crate) fn load_persistent_agent_thread(
+        &mut self,
+        agent: Agent,
+        thread_id: ThreadId,
+        work_dirs: Option<PathList>,
+        title: Option<SharedString>,
+        focus: bool,
+        source: AgentThreadSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.load_agent_thread_inner(
+            agent, thread_id, work_dirs, title, focus, source, true, window, cx,
+        );
+    }
+
+    fn load_agent_thread_inner(
+        &mut self,
+        agent: Agent,
+        thread_id: ThreadId,
+        work_dirs: Option<PathList>,
+        title: Option<SharedString>,
+        focus: bool,
+        source: AgentThreadSource,
+        keep_empty_draft: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(store) = ThreadMetadataStore::try_global(cx) {
             store.update(cx, |store, cx| {
                 store.unarchive(thread_id, cx);
@@ -4648,6 +4694,16 @@ impl AgentPanel {
         // Check if the active view already holds this thread.
         if let BaseView::AgentThread { conversation_view } = &self.base_view {
             if conversation_view.read(cx).thread_id == thread_id {
+                if keep_empty_draft
+                    && self
+                        .draft_thread
+                        .as_ref()
+                        .is_some_and(|draft| draft.read(cx).thread_id == thread_id)
+                {
+                    self.draft_thread = None;
+                    self._draft_editor_observation = None;
+                    self.serialize(cx);
+                }
                 cx.emit(AgentPanelEvent::ActiveViewChanged);
                 return;
             }
@@ -4659,6 +4715,10 @@ impl AgentPanel {
         if let Some(draft) = self.draft_thread.clone()
             && draft.read(cx).thread_id == thread_id
         {
+            if keep_empty_draft {
+                self.draft_thread = None;
+                self._draft_editor_observation = None;
+            }
             self.set_base_view(
                 BaseView::AgentThread {
                     conversation_view: draft,
@@ -4670,7 +4730,9 @@ impl AgentPanel {
             return;
         }
         if let Some(conversation_view) = self.remove_retained_thread(&thread_id) {
-            self.try_make_empty_draft_ephemeral(conversation_view.clone(), cx);
+            if !keep_empty_draft {
+                self.try_make_empty_draft_ephemeral(conversation_view.clone(), cx);
+            }
             self.set_base_view(
                 BaseView::AgentThread { conversation_view },
                 focus,

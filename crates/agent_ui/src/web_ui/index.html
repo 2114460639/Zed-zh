@@ -20,7 +20,46 @@
   --user-bubble: #1d355f;
   --code-bg: #0c0f15;
   --radius: 12px;
+  color-scheme: dark;
 }
+[data-theme="light"] {
+  --bg: #ebebec;
+  --sidebar: #f3f3f4;
+  --panel: #ffffff;
+  --panel-2: #e8e9ed;
+  --border: #d6d7db;
+  --text: #1f2328;
+  --muted: #6b7280;
+  --accent: #2f6fe8;
+  --accent-strong: #2563eb;
+  --danger: #d1242f;
+  --user-bubble: #dbe8ff;
+  --code-bg: #f5f6f8;
+  color-scheme: light;
+}
+[data-theme="light"] .login-screen { background: radial-gradient(1200px 600px at 50% -10%, #dfe6f5 0%, var(--bg) 60%); }
+[data-theme="light"] .login-card { box-shadow: 0 20px 60px rgba(0, 0, 0, .12); }
+[data-theme="light"] .thread-row.active { background: #e3ecfb; border-color: #b6cdf5; }
+[data-theme="light"] .popup-item.active { background: #e3ecfb; }
+[data-theme="light"] .row-btn:hover { background: #e2e3e7; }
+[data-theme="light"] .btn:hover, [data-theme="light"] .new-chat-btn:hover { background: #ececef; border-color: #c3c5cc; }
+[data-theme="light"] .btn.primary:hover { background: var(--accent); border-color: var(--accent); }
+[data-theme="light"] .icon-btn:hover, [data-theme="light"] .ctl-btn:hover, [data-theme="light"] .group-toggle:hover, [data-theme="light"] .group-add:hover { background: #e7e8ec; }
+[data-theme="light"] .msg.user .bubble { border-color: #b6cdf5; }
+[data-theme="light"] .md code { background: rgba(0, 0, 0, .06); }
+[data-theme="light"] .switch .slider { background: #c9cbd1; }
+[data-theme="light"] .switch input:checked + .slider { background: var(--accent-strong); }
+[data-theme="light"] .composer-card { box-shadow: 0 6px 24px rgba(0, 0, 0, .08); }
+[data-theme="light"] .permission-card { border-color: #e3c27a; background: #fffdf5; }
+[data-theme="light"] .permission-title { color: #9a6700; }
+[data-theme="light"] .send-btn.stop { background: #fde8e6; border-color: #f0b4ae; color: #b42318; }
+[data-theme="light"] .toast { background: #ffffff; border-color: var(--border); color: var(--text); box-shadow: 0 10px 30px rgba(0, 0, 0, .15); }
+[data-theme="light"] .popup { box-shadow: 0 16px 48px rgba(0, 0, 0, .18); }
+[data-theme="light"] .modal { box-shadow: 0 24px 60px rgba(0, 0, 0, .2); }
+[data-theme="light"] .banner.error { color: #b42318; }
+[data-theme="light"] .btn.danger-outline { color: #b42318; }
+[data-theme="light"] .row-btn.danger:hover { color: #b42318; }
+[data-theme="light"] .theme-option.active { background: #e3ecfb; }
 * { box-sizing: border-box; }
 html, body {
   margin: 0;
@@ -523,10 +562,10 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
 .popup-item.disabled { color: var(--muted); cursor: default; }
 .popup-item.disabled:hover { background: transparent; }
 .popup-item .check { margin-left: auto; color: var(--accent); display: inline-flex; }
-.popup-item .sub { color: var(--muted); font-size: 12px; margin-left: auto; padding-left: 12px; }
+.popup-item .sub { color: var(--muted); font-size: 12px; margin-left: auto; padding-left: 12px; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- settings ---------- */
-.settings-view { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 18px 40px; }
+.settings-view { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 18px 32px; }
 .settings-form { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 .settings-section {
   background: var(--panel);
@@ -564,11 +603,24 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
   display: flex;
   align-items: center;
   gap: 10px;
-  position: sticky;
-  bottom: 0;
-  background: linear-gradient(180deg, transparent, var(--bg) 40%);
-  padding: 12px 0 4px;
+  padding: 4px 0 8px;
 }
+.theme-options { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.theme-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.theme-option:hover { border-color: #3a4152; color: var(--text); }
+.theme-option.active { border-color: var(--accent); color: var(--text); background: #1d2636; }
+.theme-swatch { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--border); display: inline-block; flex-shrink: 0; }
 .provider-list { display: flex; flex-direction: column; gap: 10px; }
 .provider-row { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; }
 .provider-name { font-weight: 600; min-width: 110px; flex-shrink: 0; }
@@ -607,6 +659,16 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
 }
 .modal h3 { margin: 0; font-size: 15px; }
 .modal p { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.modal-input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  outline: none;
+  font-size: 13.5px;
+}
+.modal-input:focus { border-color: var(--accent); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* ---------- toast ---------- */
@@ -675,7 +737,7 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     <div class="logo">Z</div>
     <h1>Zed Web UI</h1>
     <p class="hint">请输入密钥</p>
-    <input id="password" type="password" placeholder="请输入密钥" autocomplete="current-password" required>
+    <input id="password" type="password" placeholder="请输入密钥" autocomplete="current-password">
     <button type="submit" id="login-btn" class="btn primary">进入</button>
     <div id="login-error" class="error"></div>
   </form>
@@ -795,13 +857,48 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     initialOpenDone: false,
     renamingId: null,
     view: "chat",
-    settingsDirty: false
+    settingsDirty: false,
+    pendingAuth: false
   };
 
   var collapsed = {};
   try { collapsed = JSON.parse(localStorage.getItem(COLLAPSE_KEY) || "{}") || {}; } catch (_e) { collapsed = {}; }
   function saveCollapsed() {
     try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed)); } catch (_e) {}
+  }
+
+  // ---------- theme ----------
+  var THEME_KEY = "zed-webui-theme";
+  var themeChoice = "dark";
+  try { themeChoice = localStorage.getItem(THEME_KEY) || "dark"; } catch (_e) { themeChoice = "dark"; }
+  if (themeChoice !== "light" && themeChoice !== "system") themeChoice = "dark";
+
+  function resolveTheme(choice) {
+    if (choice === "system") {
+      return (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
+    }
+    return choice === "light" ? "light" : "dark";
+  }
+
+  function applyTheme() {
+    var resolved = resolveTheme(themeChoice);
+    document.documentElement.setAttribute("data-theme", resolved);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", resolved === "light" ? "#ebebec" : "#121418");
+  }
+
+  function setTheme(choice) {
+    themeChoice = choice === "light" || choice === "system" ? choice : "dark";
+    try { localStorage.setItem(THEME_KEY, themeChoice); } catch (_e) {}
+    applyTheme();
+    updateThemeButtons();
+  }
+
+  function updateThemeButtons() {
+    var buttons = document.querySelectorAll("[data-theme-choice]");
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].classList.toggle("active", buttons[i].getAttribute("data-theme-choice") === themeChoice);
+    }
   }
 
   // ---------- helpers ----------
@@ -831,6 +928,12 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     if (diff < 86400 * 7) return Math.floor(diff / 86400) + " 天前";
     if (date.getFullYear() === now.getFullYear()) return (date.getMonth() + 1) + "月" + date.getDate() + "日";
     return date.getFullYear() + "/" + (date.getMonth() + 1) + "/" + date.getDate();
+  }
+
+  function displayThreadTitle(t) {
+    var title = (t && t.title) || "";
+    if (!title || title === "New Agent Thread") return "新对话";
+    return title;
   }
 
   function toast(message) {
@@ -1009,7 +1112,6 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     state.ws = ws;
     ws.onopen = function () {
       state.reconnectDelay = 500;
-      if (state.password) ws.send(JSON.stringify({ type: "auth", password: state.password }));
     };
     ws.onmessage = function (event) {
       var msg;
@@ -1034,20 +1136,28 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
 
   function handleMessage(msg) {
     switch (msg.type) {
+      case "hello":
+        if (state.password || state.pendingAuth) {
+          state.pendingAuth = false;
+          sendCmd({ type: "auth", password: state.password });
+        } else if (!msg.password_required) {
+          sendCmd({ type: "auth", password: "" });
+        }
+        break;
       case "auth_ok":
         state.loggedIn = true;
+        state.pendingAuth = false;
         setStatus("online", "已连接");
         try { sessionStorage.setItem(STORAGE_KEY, state.password); } catch (_e) {}
         $("login-error").textContent = "";
         $("login").classList.add("hidden");
         $("app").classList.remove("hidden");
+        state.initialOpenDone = false;
         sendCmd({ type: "init" });
-        if (state.currentThreadId) {
-          sendCmd({ type: "open_thread", thread_id: state.currentThreadId });
-        }
         break;
       case "auth_error":
         state.loggedIn = false;
+        state.pendingAuth = false;
         state.password = "";
         try { sessionStorage.removeItem(STORAGE_KEY); } catch (_e) {}
         $("login").classList.remove("hidden");
@@ -1065,13 +1175,34 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
       case "threads":
         state.groups = msg.groups || [];
         renderSidebar();
-        if (!state.currentThreadId && !state.awaitingNewThread && !state.initialOpenDone) {
-          var first = firstThreadId();
-          if (first) {
-            state.initialOpenDone = true;
-            openThread(first);
-          } else if (state.view === "chat") {
-            renderEmptyState();
+        if (!state.awaitingNewThread && !state.initialOpenDone) {
+          if (state.currentThreadId) {
+            // Only reopen a remembered thread when it still exists and is not
+            // archived; reopening a stale id would unarchive it on the backend.
+            var exists = false;
+            for (var gi = 0; gi < state.groups.length && !exists; gi++) {
+              var gthreads = state.groups[gi].threads || [];
+              for (var ti = 0; ti < gthreads.length; ti++) {
+                if (gthreads[ti].id === state.currentThreadId) { exists = true; break; }
+              }
+            }
+            if (exists) {
+              state.initialOpenDone = true;
+              sendCmd({ type: "open_thread", thread_id: state.currentThreadId });
+            } else {
+              state.currentThreadId = null;
+              state.currentThread = null;
+              updateTitle();
+            }
+          }
+          if (!state.currentThreadId) {
+            var first = firstThreadId();
+            if (first) {
+              state.initialOpenDone = true;
+              openThread(first);
+            } else if (state.view === "chat") {
+              renderEmptyState();
+            }
           }
         }
         break;
@@ -1160,13 +1291,14 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
         threads.forEach(function (t) {
           if (state.renamingId === t.id) {
             html += '<div class="thread-row active" data-id="' + escapeHtml(t.id) + '">' +
-              '<input class="thread-rename-input" id="rename-input" value="' + escapeHtml(t.title || "") + '" maxlength="120">' +
+              '<input class="thread-rename-input" id="rename-input" value="' + escapeHtml(t.title === "New Agent Thread" ? "" : (t.title || "")) + '" maxlength="120">' +
               "</div>";
             return;
           }
           var active = t.id === state.currentThreadId ? " active" : "";
-          html += '<div class="thread-row' + active + '" data-id="' + escapeHtml(t.id) + '" title="' + escapeHtml(t.title || "新对话") + '">' +
-            '<div class="thread-title">' + escapeHtml(t.title || "新对话") + (t.running ? '<span class="run-dot"></span>' : "") + "</div>" +
+          var rowTitle = displayThreadTitle(t);
+          html += '<div class="thread-row' + active + '" data-id="' + escapeHtml(t.id) + '" title="' + escapeHtml(rowTitle) + '">' +
+            '<div class="thread-title">' + escapeHtml(rowTitle) + (t.running ? '<span class="run-dot"></span>' : "") + "</div>" +
             '<div class="thread-time">' + escapeHtml(relTime(t.updated_at)) + "</div>" +
             '<div class="thread-actions">' +
               '<button class="row-btn" data-act="rename" data-id="' + escapeHtml(t.id) + '" title="重命名">' + icon("pencil", 13) + "</button>" +
@@ -1275,7 +1407,7 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
       return;
     }
     var t = state.currentThread;
-    if (t && t.title) $("thread-title").textContent = t.title;
+    if (t && t.title) $("thread-title").textContent = displayThreadTitle(t);
     else if (state.currentThreadId) $("thread-title").textContent = "新对话";
     else $("thread-title").textContent = "Zed";
   }
@@ -1289,7 +1421,7 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
       '<button class="btn primary" id="hero-new">' + icon("plus", 14) + " 新对话</button>" +
       "</div>";
     var btn = $("hero-new");
-    if (btn) btn.addEventListener("click", function () { newThread(currentGroupPaths()); });
+    if (btn) btn.addEventListener("click", function () { toggleMenu(btn, newThreadMenuItems); });
     renderPermissions(null);
     updateComposer(null);
     renderComposerControls();
@@ -1688,15 +1820,13 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
 
     form.innerHTML =
       '<div class="settings-section">' +
-        "<h2>Web UI</h2>" +
-        '<p class="desc">当前访问地址：<code>' + escapeHtml(location.origin) + "</code>。修改端口、监听地址或启用状态后服务会立即重启监听；修改密钥后，新连接需使用新密钥。</p>" +
-        toggleRow("set-web-enabled", s.web_ui_enabled !== false, "启用 Web UI", "关闭后当前页面会断开连接") +
-        '<div class="field"><div class="field-label"><span class="name">端口</span><span class="hint">默认 8642</span></div>' +
-          '<input type="number" id="set-web-port" min="1" max="65535" value="' + escapeHtml(String(s.web_ui_port == null ? 8642 : s.web_ui_port)) + '"></div>' +
-        '<div class="field"><div class="field-label"><span class="name">监听地址</span><span class="hint">0.0.0.0 允许局域网访问，127.0.0.1 仅本机</span></div>' +
-          '<input type="text" id="set-web-bind" value="' + escapeHtml(s.web_ui_bind || "0.0.0.0") + '"></div>' +
-        '<div class="field"><div class="field-label"><span class="name">访问密钥</span><span class="hint">留空则不修改；默认 zed-webui</span></div>' +
-          '<input type="password" id="set-web-password" placeholder="留空则不修改" autocomplete="new-password"></div>' +
+        "<h2>外观</h2>" +
+        '<div class="field"><div class="field-label"><span class="name">配色主题</span><span class="hint">仅影响当前浏览器中的 Web UI 界面</span></div>' +
+          '<div class="theme-options">' +
+            '<button type="button" class="theme-option" data-theme-choice="dark"><span class="theme-swatch" style="background:#121418"></span>深色</button>' +
+            '<button type="button" class="theme-option" data-theme-choice="light"><span class="theme-swatch" style="background:#ebebec"></span>浅色</button>' +
+            '<button type="button" class="theme-option" data-theme-choice="system"><span class="theme-swatch" style="background:linear-gradient(90deg,#121418 50%,#ebebec 50%)"></span>跟随系统</button>' +
+          "</div></div>" +
       "</div>" +
       '<div class="settings-section">' +
         "<h2>Agent 默认设置</h2>" +
@@ -1735,12 +1865,20 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     if (sel) sel.value = selectedModel;
     state.settingsDirty = false;
     bindSettingsEvents();
+    updateThemeButtons();
   }
 
   function bindSettingsEvents() {
     var form = $("settings-form");
     form.oninput = function () { state.settingsDirty = true; };
     form.onchange = function () { state.settingsDirty = true; };
+    form.onclick = function (ev) {
+      var btn = ev.target.closest("[data-theme-choice]");
+      if (btn) {
+        ev.preventDefault();
+        setTheme(btn.getAttribute("data-theme-choice"));
+      }
+    };
     form.onsubmit = function (ev) {
       ev.preventDefault();
       saveSettings();
@@ -1756,13 +1894,6 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
 
   function saveSettings() {
     var patch = {};
-    patch.web_ui_enabled = $("set-web-enabled").checked;
-    var port = parseInt($("set-web-port").value, 10);
-    if (!isNaN(port) && port >= 1 && port <= 65535) patch.web_ui_port = port;
-    var bind = $("set-web-bind").value.trim();
-    if (bind) patch.web_ui_bind = bind;
-    var pwd = $("set-web-password").value.trim();
-    if (pwd) patch.web_ui_password = pwd;
     var modelSel = $("set-default-model");
     if (modelSel.value === "") {
       patch.default_model = null;
@@ -1780,17 +1911,12 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     patch.quota_ai_parse = $("set-quota-ai").checked;
 
     state.settingsDirty = false;
-    if (pwd) {
-      state.password = pwd;
-      try { sessionStorage.setItem(STORAGE_KEY, pwd); } catch (_e) {}
-      $("set-web-password").value = "";
-    }
     var s = state.meta && state.meta.settings;
     if (s) {
       Object.keys(patch).forEach(function (k) { s[k] = patch[k]; });
     }
     sendCmd({ type: "update_settings", settings: patch });
-    toast(patch.web_ui_enabled === false ? "已保存，Web UI 已关闭" : "设置已保存");
+    toast("设置已保存");
   }
 
   function showSettings() {
@@ -1859,7 +1985,64 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     closeSidebar();
   }
 
+  function newThreadMenuItems() {
+    var items = [];
+    var groups = state.groups || [];
+    var currentPaths = currentGroupPaths() || [];
+    items.push({ header: "选择项目" });
+    if (!groups.length) items.push({ disabled: true, label: "暂无项目，可新建项目" });
+    groups.forEach(function (g) {
+      var paths = g.paths || [];
+      var isCurrent = JSON.stringify(paths) === JSON.stringify(currentPaths);
+      items.push({
+        label: g.name || "未命名项目",
+        sub: (isCurrent ? "当前 · " : "") + (paths[0] || ""),
+        onClick: function () { newThread(paths.length ? paths : null); }
+      });
+    });
+    items.push({ header: "新项目" });
+    items.push({ label: "＋ 新建项目…", sub: "输入文件夹路径", onClick: openNewProjectModal });
+    return items;
+  }
+
+  function openNewProjectModal() {
+    closePopup();
+    closeModal();
+    var wrap = document.createElement("div");
+    wrap.className = "modal-backdrop";
+    wrap.innerHTML = '<div class="modal"><h3>新建项目</h3>' +
+      '<p>输入新项目的文件夹路径，不存在时会自动创建。新对话会绑定到该项目。</p>' +
+      '<input id="new-project-path" class="modal-input" type="text" placeholder="例如 D:\\Projects\\my-app" autocomplete="off" spellcheck="false">' +
+      '<div class="modal-actions"><button class="btn" data-modal="cancel">取消</button><button class="btn primary" data-modal="ok">创建并新建对话</button></div></div>';
+    $("modal-root").appendChild(wrap);
+    var input = document.getElementById("new-project-path");
+    if (input) setTimeout(function () { input.focus(); }, 0);
+    function submit() {
+      var value = (input ? input.value : "").trim();
+      if (!value) {
+        if (input) input.focus();
+        return;
+      }
+      closeModal();
+      newThread([value]);
+    }
+    wrap.addEventListener("click", function (ev) {
+      if (ev.target === wrap || ev.target.closest('[data-modal="cancel"]')) {
+        closeModal();
+        return;
+      }
+      if (ev.target.closest('[data-modal="ok"]')) submit();
+    });
+    wrap.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" && ev.target === input) {
+        ev.preventDefault();
+        submit();
+      }
+    });
+  }
+
   function newThread(paths) {
+    closePopup();
     if (state.view === "settings") showChat();
     state.awaitingNewThread = true;
     state.currentThreadId = null;
@@ -1917,12 +2100,13 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
   $("login-form").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var value = $("password").value;
-    if (!value) return;
     state.password = value;
+    state.pendingAuth = true;
     $("login-error").textContent = "";
     $("login-btn").disabled = true;
     $("login-btn").textContent = "登录中…";
     if (state.ws && state.ws.readyState === 1) {
+      state.pendingAuth = false;
       state.ws.send(JSON.stringify({ type: "auth", password: state.password }));
     } else {
       if (state.ws) { try { state.ws.close(); } catch (_e) {} }
@@ -1985,9 +2169,9 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
     }
   });
 
-  $("new-thread-global").addEventListener("click", function () { newThread(currentGroupPaths()); });
-  $("new-thread-foot").addEventListener("click", function () { newThread(currentGroupPaths()); });
-  $("topbar-new").addEventListener("click", function () { newThread(currentGroupPaths()); });
+  $("new-thread-global").addEventListener("click", function () { toggleMenu($("new-thread-global"), newThreadMenuItems); });
+  $("new-thread-foot").addEventListener("click", function () { toggleMenu($("new-thread-foot"), newThreadMenuItems); });
+  $("topbar-new").addEventListener("click", function () { toggleMenu($("topbar-new"), newThreadMenuItems); });
   $("open-settings").addEventListener("click", showSettings);
   $("topbar-settings").addEventListener("click", showSettings);
   $("back-btn").addEventListener("click", showChat);
@@ -2022,15 +2206,25 @@ details.thinking .md { margin-top: 6px; color: var(--text); }
 
   window.addEventListener("resize", closePopup);
 
+  applyTheme();
+  if (window.matchMedia) {
+    var schemeQuery = window.matchMedia("(prefers-color-scheme: light)");
+    var onSchemeChange = function () {
+      if (themeChoice === "system") applyTheme();
+    };
+    if (schemeQuery.addEventListener) schemeQuery.addEventListener("change", onSchemeChange);
+    else if (schemeQuery.addListener) schemeQuery.addListener(onSchemeChange);
+  }
+
   // Auto login with the password remembered for this tab.
   try {
     var saved = sessionStorage.getItem(STORAGE_KEY);
     if (saved) {
       state.password = saved;
       $("password").value = saved;
-      connect();
     }
   } catch (_e) {}
+  connect();
 })();
 </script>
 </body>

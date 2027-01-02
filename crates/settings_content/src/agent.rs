@@ -404,7 +404,7 @@ pub struct AgentSettingsContent {
     /// Whether the built-in Web UI server is enabled. Open `http://<host>:<port>`
     /// from another device (phone / computer) to control conversations.
     ///
-    /// Default: true
+    /// Default: false
     pub web_ui_enabled: Option<bool>,
     /// Port the Web UI server listens on.
     ///
@@ -416,8 +416,6 @@ pub struct AgentSettingsContent {
     /// Default: "0.0.0.0"
     pub web_ui_bind: Option<String>,
     /// Password required to sign in to the Web UI ("请输入密钥").
-    ///
-    /// Default: "zed-webui"
     pub web_ui_password: Option<String>,
     /// How thinking blocks should be displayed by default in the agent panel.
     ///
