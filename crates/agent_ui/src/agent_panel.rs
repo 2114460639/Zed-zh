@@ -3068,7 +3068,7 @@ impl AgentPanel {
             .and_then(|workspace| terminal_view::default_working_directory(workspace.read(cx), cx))
     }
 
-    fn has_open_project(&self, cx: &App) -> bool {
+    pub(crate) fn has_open_project(&self, cx: &App) -> bool {
         self.project.read(cx).visible_worktrees(cx).next().is_some()
     }
 
@@ -4232,6 +4232,11 @@ impl AgentPanel {
             } else {
                 None
             }
+        })
+        .or_else(|| {
+            self.draft_thread
+                .as_ref()
+                .filter(|view| view.read(cx).thread_id == *thread_id)
         })
     }
 

@@ -401,6 +401,24 @@ pub struct AgentSettingsContent {
     pub quota_ai_parse: Option<bool>,
     /// Model used to generate the quota parsing script. Defaults to the default model.
     pub quota_parser_model: Option<LanguageModelSelection>,
+    /// Whether the built-in Web UI server is enabled. Open `http://<host>:<port>`
+    /// from another device (phone / computer) to control conversations.
+    ///
+    /// Default: true
+    pub web_ui_enabled: Option<bool>,
+    /// Port the Web UI server listens on.
+    ///
+    /// Default: 8642
+    pub web_ui_port: Option<u16>,
+    /// Address the Web UI server binds to. Use "0.0.0.0" to allow other devices on
+    /// the local network, or "127.0.0.1" for this machine only.
+    ///
+    /// Default: "0.0.0.0"
+    pub web_ui_bind: Option<String>,
+    /// Password required to sign in to the Web UI ("请输入密钥").
+    ///
+    /// Default: "zed-webui"
+    pub web_ui_password: Option<String>,
     /// How thinking blocks should be displayed by default in the agent panel.
     ///
     /// Default: auto

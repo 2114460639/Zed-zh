@@ -2,10 +2,18 @@
 
 ## v1.1.13
 
-修复 `browser`（CDP 浏览器）工具未进入默认工具列表的问题，让 AI 会话真正能看到并调用它。
+内置 Web UI（手机 / 电脑浏览器远程控制对话）、修复 CDP 查询闪退、让 `browser` 工具默认对 AI 可见。
+
+### 新增：内置 Web UI（WebSocket 实时传输）
+
+- Zed 启动后自动在 `http://0.0.0.0:8642` 提供 Web UI，同一局域网内的手机或电脑用浏览器打开 `http://<这台电脑的局域网 IP>:8642` 即可远程控制对话。
+- **密钥登录**：登录页只要求输入密钥（默认 `zed-webui`，可在 `settings.json` 中修改 `agent.web_ui_password`）；校验通过后所有数据通过一条 WebSocket 长连接实时传输。
+- **实时对话**：查看对话列表、打开历史对话、新建对话、发送消息、流式接收回复与工具调用状态、停止生成、处理工具权限确认（允许 / 拒绝）；手机与电脑自适应布局（窄屏侧边栏变为抽屉）。
+- **相关设置**：`agent.web_ui_enabled`（默认 `true`）、`agent.web_ui_port`（默认 `8642`）、`agent.web_ui_bind`（默认 `"0.0.0.0"`）、`agent.web_ui_password`（默认 `"zed-webui"`）。页面完全内嵌、不请求任何外网资源。
 
 ### 修复
 
+- **CDP 查询 / 重新生成解析脚本闪退**：`async_tungstenite::tokio::connect_async` 需要 Tokio 运行时上下文，此前在 GPUI 后台执行器里直接调用导致 panic（Release 版直接退出）。现在 CDP WebSocket 连接改在 `gpui_tokio` 的 Tokio 运行时中建立，`browser` 工具与「通过 CDP 查询」「重新生成解析脚本」不再闪退。
 - **`browser` 工具默认启用**：将 `browser` 加入内置工具清单（`tools!` 宏列表），并在默认的 `write` / `orchestrator` / `ask` 配置（profile）工具白名单中加入 `"browser": true`。此前工具虽已注册，但被 profile 白名单过滤，模型收不到该工具，也无法得知 Zed 支持通过 CDP 操作浏览器。
 - **工具权限页支持浏览器工具**：设置 → AI → 工具权限 新增「浏览器」条目，可按动作摘要（如 `click e3`、`navigate https://example.com`）配置允许 / 确认 / 拒绝规则。
 

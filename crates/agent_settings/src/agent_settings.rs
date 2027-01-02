@@ -31,6 +31,13 @@ pub const DEFAULT_TERMINAL_OUTPUT_LIMIT_BYTES: u64 = 16 * 1024;
 /// Default Chrome DevTools Protocol endpoint used by the built-in `browser` tool.
 pub const DEFAULT_BROWSER_CDP_URL: &str = "http://127.0.0.1:9222";
 
+/// Default port for the built-in Web UI server.
+pub const DEFAULT_WEB_UI_PORT: u16 = 8642;
+/// Default bind address for the built-in Web UI server (all interfaces).
+pub const DEFAULT_WEB_UI_BIND: &str = "0.0.0.0";
+/// Default password for signing in to the built-in Web UI.
+pub const DEFAULT_WEB_UI_PASSWORD: &str = "zed-webui";
+
 pub use crate::agent_profile::*;
 pub use crate::user_agents_md::{UserAgentsMd, UserAgentsMdState, init as init_user_agents_md};
 
@@ -264,6 +271,10 @@ pub struct AgentSettings {
     pub provider_quotas: IndexMap<String, ProviderQuotaSettings>,
     pub quota_ai_parse: bool,
     pub quota_parser_model: Option<LanguageModelSelection>,
+    pub web_ui_enabled: bool,
+    pub web_ui_port: u16,
+    pub web_ui_bind: String,
+    pub web_ui_password: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -892,6 +903,16 @@ impl Settings for AgentSettings {
                 .unwrap_or_default(),
             quota_ai_parse: agent.quota_ai_parse.unwrap_or(true),
             quota_parser_model: agent.quota_parser_model,
+            web_ui_enabled: agent.web_ui_enabled.unwrap_or(true),
+            web_ui_port: agent.web_ui_port.unwrap_or(DEFAULT_WEB_UI_PORT),
+            web_ui_bind: agent
+                .web_ui_bind
+                .filter(|bind| !bind.trim().is_empty())
+                .unwrap_or_else(|| DEFAULT_WEB_UI_BIND.to_string()),
+            web_ui_password: agent
+                .web_ui_password
+                .filter(|password| !password.trim().is_empty())
+                .unwrap_or_else(|| DEFAULT_WEB_UI_PASSWORD.to_string()),
         }
     }
 }

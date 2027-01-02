@@ -34,6 +34,7 @@ Zed 的简体中文定制分支，面向**内网 / 离线环境**的 AI IDE。�
 - 原生 `browser` 工具（CDP）：内置浏览器工具直接连接本机以 `--remote-debugging-port=9222` 启动的 Edge/Chrome（端点由 `agent.browser_cdp_url` 配置，默认 `http://127.0.0.1:9222`，Chromium 136+ 需使用独立的 `--user-data-dir`），支持列页面、开/关标签页、导航、页面快照、点击、输入、按键、执行 JS、截图与等待，无需额外安装 MCP 服务器。
 - 用量与额度：本地账本记录每次模型请求的输入/输出/缓存 tokens 与请求数，按「今日 / 近 7 天 / 本次会话」与模型汇总（存于 Zed 数据目录 `usage_ledger.json`，保留 60 天）。「设置 → AI → 额度管理」页面自动扫描当前已配置的提供方，每个提供方单独设置额度查询地址与可选令牌（`agent.provider_quotas.<provider_id>`，接口 URL 或页面 URL 均可），点击「查询额度」（HTTP 直连）或「通过 CDP 查询」（在已登录的浏览器标签页内请求/解析，自动携带登录 Cookie）；CDP 查询会依次尝试页面 JSON 接口、渲染文本解析与 AI 解析，开启「AI 解析」（`agent.quota_ai_parse`，默认开）时首次查询由模型生成纯函数解析脚本并在校验后固化保存（`provider_quotas.<id>.script`），后续直接复用脚本。响应按通用格式解析（JSON 窗口/余额字段、`limits`+`today` 网关格式、`x-ratelimit-*` 响应头、429/503 的 `Retry-After`），结果缓存 60 秒。
 - CDP 服务器：设置 → AI →「CDP 服务器」可编辑 `agent.browser_cdp_url`（默认 `http://127.0.0.1:9222`）并测试连接，供内置 `browser` 工具与 CDP 额度查询共用。
+- 内置 Web UI：Zed 启动后在 `http://0.0.0.0:8642` 提供网页版对话界面，同一局域网内的手机 / 电脑用浏览器打开 `http://<本机局域网 IP>:8642`，输入密钥（默认 `zed-webui`，`agent.web_ui_password` 可改）即可查看对话列表、打开历史对话、新建对话、流式收发消息、停止生成与处理工具权限确认；登录后全部数据经一条 WebSocket 长连接实时传输，页面内嵌、不访问外网，手机与电脑自适应。`agent.web_ui_enabled`（默认 `true`）、`agent.web_ui_port`（默认 `8642`）、`agent.web_ui_bind`（默认 `"0.0.0.0"`）。
 - 补全汉化：@ 菜单、输入框占位符、工具权限页、子智能体卡片等。
 
 ### 继承自汉化分支
@@ -90,6 +91,10 @@ API Key 建议通过环境变量注入。
 | `agent.provider_quotas` | `{}` | 按提供方 id 配置的额度查询地址、令牌与固化解析脚本（在「额度管理」页编辑） |
 | `agent.quota_ai_parse` | `true` | CDP 查询是否允许用模型解析页面并固化解析脚本 |
 | `agent.quota_parser_model` | `null` | 生成额度解析脚本的模型，留空跟随默认模型 |
+| `agent.web_ui_enabled` | `true` | 是否启用内置 Web UI 服务器 |
+| `agent.web_ui_port` | `8642` | Web UI 监听端口 |
+| `agent.web_ui_bind` | `"0.0.0.0"` | Web UI 绑定地址，`"127.0.0.1"` 仅本机可访问 |
+| `agent.web_ui_password` | `"zed-webui"` | Web UI 登录密钥（登录页「请输入密钥」） |
 
 ## 从源码构建
 
