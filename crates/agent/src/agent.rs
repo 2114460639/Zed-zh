@@ -4,6 +4,7 @@ mod legacy_thread;
 mod native_agent_server;
 pub mod outline;
 mod pattern_extraction;
+mod quota;
 mod sandboxing;
 mod subagent_worktree;
 mod templates;
@@ -13,6 +14,7 @@ mod thread;
 mod thread_store;
 mod tool_permissions;
 mod tools;
+mod usage_ledger;
 
 use context_server::ContextServerId;
 pub use db::*;
@@ -21,6 +23,7 @@ use itertools::Itertools;
 pub use native_agent_server::NativeAgentServer;
 use parking_lot::Mutex;
 pub use pattern_extraction::*;
+pub use quota::*;
 pub use sandboxing::{
     SANDBOX_WRITE_EXCEPTIONS, ThreadSandbox, sandbox_worktree_writable_paths,
     settings_sandbox_policy, settings_thread_sandbox,
@@ -32,6 +35,7 @@ pub use thread::*;
 pub use thread_store::*;
 pub use tool_permissions::*;
 pub use tools::*;
+pub use usage_ledger::*;
 
 use acp_thread::{
     AcpThread, AgentModelId, AgentModelSelector, AgentSessionInfo, AgentSessionList,

@@ -28,6 +28,9 @@ use util::ResultExt as _;
 /// `terminal_output_limit_bytes` agent setting.
 pub const DEFAULT_TERMINAL_OUTPUT_LIMIT_BYTES: u64 = 16 * 1024;
 
+/// Default Chrome DevTools Protocol endpoint used by the built-in `browser` tool.
+pub const DEFAULT_BROWSER_CDP_URL: &str = "http://127.0.0.1:9222";
+
 pub use crate::agent_profile::*;
 pub use crate::user_agents_md::{UserAgentsMd, UserAgentsMdState, init as init_user_agents_md};
 
@@ -257,6 +260,9 @@ pub struct AgentSettings {
     pub tool_permissions: ToolPermissions,
     pub sandbox_permissions: SandboxPermissions,
     pub terminal_output_limit_bytes: u64,
+    pub browser_cdp_url: String,
+    pub usage_quota_url: String,
+    pub usage_quota_token: String,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -848,6 +854,18 @@ impl Settings for AgentSettings {
             terminal_output_limit_bytes: agent
                 .terminal_output_limit_bytes
                 .unwrap_or(DEFAULT_TERMINAL_OUTPUT_LIMIT_BYTES),
+            browser_cdp_url: agent
+                .browser_cdp_url
+                .filter(|url| !url.trim().is_empty())
+                .unwrap_or_else(|| DEFAULT_BROWSER_CDP_URL.to_string()),
+            usage_quota_url: agent
+                .usage_quota_url
+                .map(|url| url.trim().to_string())
+                .unwrap_or_default(),
+            usage_quota_token: agent
+                .usage_quota_token
+                .map(|token| token.trim().to_string())
+                .unwrap_or_default(),
         }
     }
 }

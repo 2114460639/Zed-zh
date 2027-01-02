@@ -286,6 +286,7 @@ dependencies = [
  "anyhow",
  "async-channel 2.5.0",
  "async-io",
+ "async-tungstenite",
  "chrono",
  "client",
  "clock",

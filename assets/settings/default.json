@@ -1471,6 +1471,23 @@
     //
     // Default: 16384
     "terminal_output_limit_bytes": 16384,
+    // URL of the Chrome DevTools Protocol (CDP) endpoint used by the built-in `browser` tool.
+    // The tool connects to a running Edge/Chrome instance started with
+    // `--remote-debugging-port=9222` and a dedicated `--user-data-dir`.
+    //
+    // Default: "http://127.0.0.1:9222"
+    "browser_cdp_url": "http://127.0.0.1:9222",
+    // URL of a custom usage/quota endpoint queried by the "Check quota" buttons in
+    // the agent panel and the LLM providers settings page.
+    // Leave empty to disable quota querying. Responses are parsed generically:
+    // JSON objects with limit/used/remaining/reset_at windows, balance-style fields,
+    // x-ratelimit-* style headers, Retry-After on 429/503, or plain text.
+    "usage_quota_url": "",
+    // Optional bearer token sent as `Authorization: Bearer <token>` when querying
+    // `usage_quota_url` over HTTP or through the browser.
+    // Leave empty to query without a token (for example when the endpoint
+    // authenticates through the browser's logged-in cookies via CDP).
+    "usage_quota_token": "",
     // How thinking blocks should be displayed by default in the agent panel.
     //
     // Default: auto

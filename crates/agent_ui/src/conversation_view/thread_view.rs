@@ -6125,6 +6125,7 @@ impl ThreadView {
                                     .children(self.render_activity_status_label(cx))
                                     .children(discard_draft_button)
                                     .children(self.render_token_usage(cx))
+                                    .child(self.render_usage_quota_button(cx))
                                     .children(self.render_thread_only_indicator(cx))
                                     .children(self.profile_selector.clone())
                                     .map(|this| match self.config_options_view.clone() {
@@ -6507,6 +6508,167 @@ impl ThreadView {
         self.as_native_thread(cx)
             .and_then(|thread| thread.read(cx).model())
             .is_some_and(|model| model.supports_split_token_display())
+    }
+
+    fn format_usage_quota_totals(label: &str, totals: &agent::UsageTotals) -> String {
+        if totals.is_empty() {
+            return t!("agent_ui.thread_view.usage_quota_line_empty", label = label).to_string();
+        }
+        t!(
+            "agent_ui.thread_view.usage_quota_line",
+            label = label,
+            requests = totals.requests,
+            total = totals.total_tokens(),
+            input = totals.input_tokens,
+            output = totals.output_tokens,
+            cache = totals.cache_read_input_tokens + totals.cache_creation_input_tokens
+        )
+        .to_string()
+    }
+
+    fn render_usage_quota_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let weak_self = cx.weak_entity();
+        PopoverMenu::new("agent-usage-quota-menu")
+            .trigger_with_tooltip(
+                IconButton::new("agent-usage-quota", IconName::Info)
+                    .icon_size(IconSize::Small)
+                    .icon_color(Color::Muted),
+                Tooltip::text(t!("agent_ui.thread_view.usage_quota_button")),
+            )
+            .anchor(gpui::Anchor::BottomRight)
+            .offset(gpui::point(px(0.), px(-2.)))
+            .menu(move |window, cx| {
+                weak_self
+                    .update(cx, |this, cx| this.build_usage_quota_menu(window, cx))
+                    .ok()
+            })
+    }
+
+    fn build_usage_quota_menu(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ContextMenu> {
+        use agent::{UsageLedger, latest_cached_report};
+        use agent_settings::AgentSettings;
+        use settings::Settings as _;
+
+        let snapshot = UsageLedger::snapshot();
+        let settings = AgentSettings::get_global(cx);
+        let has_quota = !settings.usage_quota_url.trim().is_empty();
+        let report = latest_cached_report();
+        let weak_self = cx.weak_entity();
+
+        let today_label = t!("agent_ui.thread_view.usage_quota_today").to_string();
+        let last_7_days_label = t!("agent_ui.thread_view.usage_quota_last_7_days").to_string();
+        let session_label = t!("agent_ui.thread_view.usage_quota_session").to_string();
+
+        let mut usage_lines = vec![
+            t!("agent_ui.thread_view.usage_quota_button").to_string(),
+            Self::format_usage_quota_totals(&today_label, &snapshot.today),
+            Self::format_usage_quota_totals(&last_7_days_label, &snapshot.last_7_days),
+            Self::format_usage_quota_totals(&session_label, &snapshot.session),
+        ];
+        for (model, totals) in snapshot.today_by_model.iter().take(5) {
+            usage_lines.push(
+                t!(
+                    "agent_ui.thread_view.usage_quota_model_line",
+                    model = model,
+                    total = totals.total_tokens(),
+                    requests = totals.requests
+                )
+                .to_string(),
+            );
+        }
+
+        let mut quota_lines: Vec<String> = Vec::new();
+        let mut quota_error: Option<String> = None;
+        if !has_quota {
+            quota_lines.push(t!("agent_ui.thread_view.usage_quota_not_configured").to_string());
+        } else if let Some(report) = &report {
+            quota_lines.extend(report.lines.iter().cloned());
+            if let Some(error) = &report.error {
+                quota_error = Some(error.clone());
+            }
+            quota_lines.push(
+                if report.source == "cdp" {
+                    t!("agent_ui.thread_view.usage_quota_source_cdp")
+                } else {
+                    t!("agent_ui.thread_view.usage_quota_source_http")
+                }
+                .to_string(),
+            );
+        }
+
+        ContextMenu::build(window, cx, move |menu, _window, _cx| {
+            let menu = menu.custom_row(move |_window, _cx| {
+                v_flex()
+                    .max_w_96()
+                    .gap_0p5()
+                    .children(usage_lines.iter().map(|line| {
+                        Label::new(line.clone())
+                            .size(LabelSize::Small)
+                            .into_any_element()
+                    }))
+                    .children(quota_lines.iter().map(|line| {
+                        Label::new(line.clone())
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .into_any_element()
+                    }))
+                    .children(quota_error.iter().map(|error| {
+                        Label::new(error.clone())
+                            .size(LabelSize::Small)
+                            .color(Color::Error)
+                            .into_any_element()
+                    }))
+                    .into_any_element()
+            });
+
+            if !has_quota {
+                return menu;
+            }
+
+            let weak_http = weak_self.clone();
+            let weak_cdp = weak_self;
+            menu.separator()
+                .item(
+                    ContextMenuEntry::new(t!("agent_ui.thread_view.usage_quota_check")).handler(
+                        move |_window, cx| {
+                            weak_http
+                                .update(cx, |this, cx| this.spawn_quota_query(false, cx))
+                                .ok();
+                        },
+                    ),
+                )
+                .item(
+                    ContextMenuEntry::new(t!("agent_ui.thread_view.usage_quota_check_via_cdp"))
+                        .handler(move |_window, cx| {
+                            weak_cdp
+                                .update(cx, |this, cx| this.spawn_quota_query(true, cx))
+                                .ok();
+                        }),
+                )
+        })
+    }
+
+    fn spawn_quota_query(&mut self, via_cdp: bool, cx: &mut Context<Self>) {
+        use agent_settings::AgentSettings;
+        use settings::Settings as _;
+
+        let http_client = cx.http_client();
+        let executor = cx.background_executor().clone();
+        let settings = AgentSettings::get_global(cx);
+        let cdp_url = settings.browser_cdp_url.clone();
+        let url = settings.usage_quota_url.clone();
+        let token = settings.usage_quota_token.clone();
+
+        cx.spawn(async move |this, cx| {
+            let _report =
+                agent::query_quota(http_client, executor, &cdp_url, &url, &token, via_cdp).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
     }
 
     fn render_token_usage(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {

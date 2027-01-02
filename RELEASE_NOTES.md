@@ -1,5 +1,20 @@
 # Zed-zh 发布说明
 
+## v1.1.10
+
+新增原生 CDP 浏览器工具与「用量与额度」功能。
+
+### 新增
+
+- **原生 `browser` 工具（CDP）**：智能体内置浏览器工具，直接连接本机以 `--remote-debugging-port=9222` 启动的 Edge/Chrome（端点由 `agent.browser_cdp_url` 配置，默认 `http://127.0.0.1:9222`；Chromium 136+ 需使用独立的 `--user-data-dir`），支持 `list_pages`、`new_page`、`close_page`、`navigate`、`snapshot`、`click`、`type`、`press_key`、`evaluate`、`screenshot`、`wait`。`snapshot` 为页面可交互元素编号（`e1`、`e2`…），`click`/`type` 按编号操作，`screenshot` 直接把页面 PNG 返回给模型；无需安装额外的 MCP 服务器。
+- **用量统计**：本地账本记录每次模型请求的输入/输出/缓存 tokens 与请求次数，按「今日 / 近 7 天 / 本次会话」以及按模型汇总，保存在 Zed 数据目录的 `usage_ledger.json`（保留 60 天）。
+- **自定义额度查询**：配置 `agent.usage_quota_url`（可选 `agent.usage_quota_token`，以 `Authorization: Bearer` 发送）后，可在「设置 → AI → LLM Providers」页顶部与智能体输入框工具栏的「用量与额度」弹层里点击「查询额度」直接请求接口，或点击「通过 CDP 查询」在已登录的浏览器标签页内发起请求（自动携带浏览器登录 Cookie，无需复制 token）。响应按通用格式解析：JSON 中的 `limit`/`used`/`remaining`/`reset_at` 窗口与余额字段、`x-ratelimit-*` 等限流响应头、429/503 的 `Retry-After`，其余情况回退为文本摘要；结果缓存 60 秒，失败只在面板内提示，不影响模型调用。
+
+### 下载
+
+- `zed-zh-linux-x86_64.tar.gz`：Linux x86_64 可执行文件（`zed-editor` 与 `zed` CLI）。
+- `zed-zh-windows-x86_64.zip`：Windows 绿色版（`zed.exe`、`cli.exe`、`conpty.dll`、`x64/OpenConsole.exe`），解压即用。
+
 ## v1.1.9
 
 修复 Windows 版智能体终端命令输出被截断、只剩最后一行的问题。

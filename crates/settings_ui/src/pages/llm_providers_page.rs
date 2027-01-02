@@ -37,6 +37,7 @@ pub(crate) fn render_llm_providers_page(
         .pb_16()
         .track_scroll(scroll_handle)
         .overflow_y_scroll()
+        .child(render_usage_quota_section(cx))
         .children(
             providers
                 .iter()
@@ -1459,4 +1460,192 @@ mod tests {
             );
         }
     }
+}
+
+fn render_usage_quota_section(cx: &mut Context<SettingsWindow>) -> AnyElement {
+    use agent::{UsageLedger, latest_cached_report};
+    use agent_settings::AgentSettings;
+    use settings::Settings as _;
+
+    let snapshot = UsageLedger::snapshot();
+    let settings = AgentSettings::get_global(cx);
+    let quota_url = settings.usage_quota_url.clone();
+    let report = latest_cached_report();
+
+    let today_label = t!("settings_ui.llm_providers_page.usage_today");
+    let last_7_days_label = t!("settings_ui.llm_providers_page.usage_last_7_days");
+    let session_label = t!("settings_ui.llm_providers_page.usage_session");
+
+    let mut model_lines: Vec<String> = Vec::new();
+    for (model, totals) in snapshot.today_by_model.iter().take(5) {
+        model_lines.push(
+            t!(
+                "settings_ui.llm_providers_page.usage_model_line",
+                model = model,
+                total = totals.total_tokens(),
+                requests = totals.requests
+            )
+            .to_string(),
+        );
+    }
+
+    let quota_section = if quota_url.is_empty() {
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(
+                Label::new(t!(
+                    "settings_ui.llm_providers_page.usage_quota_not_configured"
+                ))
+                .size(LabelSize::Small)
+                .color(Color::Muted),
+            )
+            .into_any_element()
+    } else {
+        let mut quota_lines: Vec<AnyElement> = Vec::new();
+        if let Some(report) = &report {
+            for line in &report.lines {
+                quota_lines.push(
+                    Label::new(line.clone())
+                        .size(LabelSize::Small)
+                        .into_any_element(),
+                );
+            }
+            if let Some(error) = &report.error {
+                quota_lines.push(
+                    Label::new(error.clone())
+                        .size(LabelSize::Small)
+                        .color(Color::Error)
+                        .into_any_element(),
+                );
+            }
+            let source_label = if report.source == "cdp" {
+                t!("settings_ui.llm_providers_page.usage_quota_source_cdp")
+            } else {
+                t!("settings_ui.llm_providers_page.usage_quota_source_http")
+            };
+            quota_lines.push(
+                Label::new(source_label)
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element(),
+            );
+        }
+
+        v_flex()
+            .w_full()
+            .gap_1p5()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Button::new(
+                            "usage-quota-check-http",
+                            t!("settings_ui.llm_providers_page.check_quota"),
+                        )
+                        .style(ButtonStyle::Outlined)
+                        .label_size(LabelSize::Small)
+                        .on_click(cx.listener(|_this, _, _window, cx| {
+                            spawn_quota_query(false, cx);
+                        })),
+                    )
+                    .child(
+                        Button::new(
+                            "usage-quota-check-cdp",
+                            t!("settings_ui.llm_providers_page.check_quota_via_cdp"),
+                        )
+                        .style(ButtonStyle::Outlined)
+                        .label_size(LabelSize::Small)
+                        .on_click(cx.listener(|_this, _, _window, cx| {
+                            spawn_quota_query(true, cx);
+                        })),
+                    ),
+            )
+            .children(quota_lines)
+            .into_any_element()
+    };
+
+    v_flex()
+        .w_full()
+        .pb_6()
+        .gap_1p5()
+        .child(
+            h_flex()
+                .gap_1p5()
+                .child(
+                    Icon::new(IconName::Info)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+                .child(
+                    Label::new(t!("settings_ui.llm_providers_page.usage_quota_title"))
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                ),
+        )
+        .child(Divider::horizontal().color(DividerColor::BorderFaded))
+        .child(
+            Label::new(format_usage_totals(today_label.as_ref(), &snapshot.today))
+                .size(LabelSize::Small),
+        )
+        .child(
+            Label::new(format_usage_totals(
+                last_7_days_label.as_ref(),
+                &snapshot.last_7_days,
+            ))
+            .size(LabelSize::Small),
+        )
+        .child(
+            Label::new(format_usage_totals(
+                session_label.as_ref(),
+                &snapshot.session,
+            ))
+            .size(LabelSize::Small),
+        )
+        .children(
+            model_lines
+                .into_iter()
+                .map(|line| Label::new(line).size(LabelSize::Small).color(Color::Muted)),
+        )
+        .child(quota_section)
+        .into_any_element()
+}
+
+fn format_usage_totals(label: &str, totals: &agent::UsageTotals) -> String {
+    if totals.is_empty() {
+        return t!(
+            "settings_ui.llm_providers_page.usage_line_empty",
+            label = label
+        )
+        .to_string();
+    }
+    t!(
+        "settings_ui.llm_providers_page.usage_line",
+        label = label,
+        requests = totals.requests,
+        total = totals.total_tokens(),
+        input = totals.input_tokens,
+        output = totals.output_tokens,
+        cache = totals.cache_read_input_tokens + totals.cache_creation_input_tokens
+    )
+    .to_string()
+}
+
+fn spawn_quota_query(via_cdp: bool, cx: &mut Context<SettingsWindow>) {
+    use agent_settings::AgentSettings;
+    use settings::Settings as _;
+
+    let http_client = cx.http_client();
+    let executor = cx.background_executor().clone();
+    let settings = AgentSettings::get_global(cx);
+    let cdp_url = settings.browser_cdp_url.clone();
+    let url = settings.usage_quota_url.clone();
+    let token = settings.usage_quota_token.clone();
+
+    cx.spawn(async move |this, cx| {
+        let _report =
+            agent::query_quota(http_client, executor, &cdp_url, &url, &token, via_cdp).await;
+        this.update(cx, |_, cx| cx.notify()).ok();
+    })
+    .detach();
 }
